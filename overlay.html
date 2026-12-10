@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title></title>
+<title> </title>
 <style>
 :root{
   --ice:#5EC8F2; --ink:#151d2b; --patch:#F2622E;
@@ -581,7 +581,7 @@ function setExpr(i) {
 
 // 透明余白はクリック透過、キャラ本体＆HUDだけ操作可能にする
 const hud = document.getElementById('hud');
-let dragging = false, lastScreenX = 0, lastScreenY = 0;
+let dragging = false;
 let lastIgnore = false;
 
 function hitTestOpaque(clientX, clientY) {
@@ -599,12 +599,7 @@ addEventListener('pointermove', e => {
     mouse.x = (e.clientX / innerWidth) * 2 - 1;
     mouse.y = (e.clientY / innerHeight) * 2 - 1;
   }
-  if (dragging && window.overlayAPI) {
-    const dx = e.screenX - lastScreenX, dy = e.screenY - lastScreenY;
-    lastScreenX = e.screenX; lastScreenY = e.screenY;
-    window.overlayAPI.moveWindowBy(dx, dy);
-    return;
-  }
+  if (dragging) return; // 移動はメインプロセスがカーソル位置から行う
   const over = hitTestOpaque(e.clientX, e.clientY);
   document.body.classList.toggle('show-hud', over);
   if (window.overlayAPI && !isLocked) {
@@ -624,11 +619,19 @@ cv.addEventListener('pointerdown', e => {
   if (isLocked || e.button !== 0) return;
   if (!hitTestOpaque(e.clientX, e.clientY)) return;
   dragging = true;
-  lastScreenX = e.screenX; lastScreenY = e.screenY;
   cv.classList.add('dragging');
   cv.setPointerCapture(e.pointerId);
+  if (window.overlayAPI) window.overlayAPI.dragStart();
 });
-cv.addEventListener('pointerup', () => { dragging = false; cv.classList.remove('dragging'); });
+function endDrag() {
+  if (!dragging) return;
+  dragging = false;
+  cv.classList.remove('dragging');
+  if (window.overlayAPI) window.overlayAPI.dragEnd();
+}
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
+cv.addEventListener('lostpointercapture', endDrag);
 
 addEventListener('wheel', e => {
   if (isLocked || !window.overlayAPI) return;

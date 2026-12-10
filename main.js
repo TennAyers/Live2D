@@ -7,6 +7,10 @@ let tray = null;
 let cursorTimer = null;
 let isLocked = false; // true のときはキャラ本体も含め完全クリック透過
 let alwaysOnTop = true;
+// ドラッグ中の状態（メインプロセス側でカーソル位置から絶対座標で移動。サイズは固定）
+let drag = null; // { offX, offY, w, h }
+// 現在のウィンドウサイズ（DPI 丸めで getBounds() のサイズがずれて肥大化するのを防ぐため自前で保持）
+let winSize = { width: 420, height: 540 };
 
 const CONFIG_PATH = () => path.join(app.getPath('userData'), 'overlay-config.json');
 
@@ -59,15 +63,21 @@ function setLockState(locked) {
   updateTrayMenu();
 }
 
+// サイズを固定したまま位置・サイズを設定する（setResizable の切替はしない：
+// 透過フレームレスウィンドウでトグルすると Windows がタイトルバーと背景を描いてしまう）
+function applyBounds(x, y, width, height) {
+  if (!win || win.isDestroyed()) return;
+  winSize = { width, height };
+  win.setBounds({ x: Math.round(x), y: Math.round(y), width, height });
+}
+
 function resetPosition() {
   if (!win || win.isDestroyed()) return;
   const { workArea } = screen.getPrimaryDisplay();
   const w = 420, h = 540;
   const x = workArea.x + workArea.width - w - 20;
   const y = workArea.y + workArea.height - h - 10;
-  win.setResizable(true);
-  win.setBounds({ x, y, width: w, height: h });
-  win.setResizable(false);
+  applyBounds(x, y, w, h);
   saveConfig({ x, y, width: w, height: h });
   win.webContents.send('reset-view');
 }
@@ -121,12 +131,15 @@ function updateTrayMenu() {
 function createWindow() {
   const cfg = loadConfig();
   const { workArea } = screen.getPrimaryDisplay();
-  const width = cfg.width || 420;
-  const height = cfg.height || 540;
+  // 過去のバージョンで肥大化したサイズが保存されていても範囲内に戻す
+  const width = Math.max(240, Math.min(920, Math.round(cfg.width || 420)));
+  const height = Math.max(300, Math.min(1150, Math.round(cfg.height || 540)));
   const x = typeof cfg.x === 'number' ? cfg.x : workArea.x + workArea.width - width - 20;
   const y = typeof cfg.y === 'number' ? cfg.y : workArea.y + workArea.height - height - 10;
 
+  winSize = { width, height };
   win = new BrowserWindow({
+    title: '',
     x,
     y,
     width,
@@ -150,6 +163,9 @@ function createWindow() {
     }
   });
   win.removeMenu();
+  // ページタイトル（空のときはアプリ名 live2d-vtuber-overlay）を表示させない
+  win.on('page-title-updated', e => e.preventDefault());
+  win.setTitle('');
 
   // フルスクリーン以外の最前面レイヤーに配置
   win.setAlwaysOnTop(true, 'screen-saver');
@@ -160,6 +176,9 @@ function createWindow() {
   cursorTimer = setInterval(() => {
     if (!win || win.isDestroyed()) return;
     const pt = screen.getCursorScreenPoint();
+    if (drag) {
+      applyBounds(pt.x - drag.offX, pt.y - drag.offY, drag.w, drag.h);
+    }
     const b = win.getBounds();
     const disp = screen.getDisplayNearestPoint(pt).bounds;
     const cx = b.x + b.width * 0.5;
@@ -170,9 +189,9 @@ function createWindow() {
   }, 16);
 
   win.on('moved', () => {
-    if (!win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed() || drag) return;
     const b = win.getBounds();
-    saveConfig({ x: b.x, y: b.y, width: b.width, height: b.height });
+    saveConfig({ x: b.x, y: b.y, ...winSize });
   });
 
   win.on('closed', () => {
@@ -191,22 +210,29 @@ ipcMain.on('set-ignore-mouse', (_e, ignore) => {
     win.setIgnoreMouseEvents(!!ignore, { forward: true });
   }
 });
-ipcMain.on('move-window-by', (_e, { dx, dy }) => {
+ipcMain.on('drag-start', () => {
   if (!win || win.isDestroyed() || isLocked) return;
+  const pt = screen.getCursorScreenPoint();
   const b = win.getBounds();
-  win.setPosition(Math.round(b.x + dx), Math.round(b.y + dy));
+  drag = { offX: pt.x - b.x, offY: pt.y - b.y, w: winSize.width, h: winSize.height };
+});
+ipcMain.on('drag-end', () => {
+  if (!drag) return;
+  drag = null;
+  if (!win || win.isDestroyed()) return;
+  const b = win.getBounds();
+  saveConfig({ x: b.x, y: b.y, ...winSize });
 });
 ipcMain.on('resize-window', (_e, factor) => {
   if (!win || win.isDestroyed() || isLocked) return;
+  if (drag) return;
   const b = win.getBounds();
-  const nw = Math.max(240, Math.min(920, Math.round(b.width * factor)));
-  const nh = Math.max(300, Math.min(1150, Math.round(b.height * factor)));
+  const nw = Math.max(240, Math.min(920, Math.round(winSize.width * factor)));
+  const nh = Math.max(300, Math.min(1150, Math.round(winSize.height * factor)));
   // 右下アンカー気味にサイズ変更して画面外に飛び出しにくくする（resizable: false でも setBounds 前に一時許可）
-  const nx = Math.round(b.x + (b.width - nw) * 0.5);
-  const ny = Math.round(b.y + (b.height - nh));
-  win.setResizable(true);
-  win.setBounds({ x: nx, y: ny, width: nw, height: nh });
-  win.setResizable(false);
+  const nx = Math.round(b.x + (winSize.width - nw) * 0.5);
+  const ny = Math.round(b.y + (winSize.height - nh));
+  applyBounds(nx, ny, nw, nh);
   saveConfig({ x: nx, y: ny, width: nw, height: nh });
 });
 ipcMain.on('app-quit', () => app.quit());

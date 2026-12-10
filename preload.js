@@ -9,7 +9,8 @@ contextBridge.exposeInMainWorld('overlayAPI', {
   onResetView: (cb) => ipcRenderer.on('reset-view', () => cb()),
   setLocked: (locked) => ipcRenderer.send('set-locked', locked),
   setIgnoreMouse: (ignore) => ipcRenderer.send('set-ignore-mouse', ignore),
-  moveWindowBy: (dx, dy) => ipcRenderer.send('move-window-by', { dx, dy }),
+  dragStart: () => ipcRenderer.send('drag-start'),
+  dragEnd: () => ipcRenderer.send('drag-end'),
   resizeWindow: (scale) => ipcRenderer.send('resize-window', scale),
   quit: () => ipcRenderer.send('app-quit')
 });
