@@ -20,6 +20,9 @@ import zipfile
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from real_cutout import lip_mask, split_eye  # noqa: E402
+
 def open_src(path):
     if path.lower().endswith('.zip'):
         tmp = tempfile.mkdtemp(prefix='real_')
@@ -36,6 +39,7 @@ OUT = os.path.join(os.path.dirname(__file__), '..', 'assets', 'real')
 os.makedirs(OUT, exist_ok=True)
 CANVAS = (1752, 2336)
 SPLIT_X = 921  # 顔の中心（頭部ベースの左右中央）
+SIDES = ('L', 'R')
 
 parts = {'canvas': list(CANVAS)}
 
@@ -104,11 +108,24 @@ def split_lr(arr, split_x=SPLIT_X):
     return left, right
 
 
-def eye_layer(name, path):
-    """v3 素材は目が参考写真と同じ位置・大きさなので、そのまま左右に分けて肌色だけ合わせる"""
-    l, r = split_lr(load(path))
-    save(name + 'L', match_skin(l))
-    save(name + 'R', match_skin(r))
+# 瞳の中心の目安（参考写真での目の中心）
+IRIS_HINT = {'L': (770, 962), 'R': (1080, 968)}
+
+
+def eye_layer(name, path, movable_iris=False):
+    """v3 以降の素材は目が参考写真と同じ位置・大きさなので、そのまま左右に分けて肌色だけ合わせる。
+    movable_iris のときは瞳を別レイヤー（name+'Iris'）にし、目元からは瞳を消して白目で埋め、
+    瞳を切り抜く範囲（目の開いた部分 name+'Open'）も書き出す"""
+    for side, half in zip(SIDES, split_lr(load(path))):
+        arr = match_skin(half)
+        res = split_eye(arr, IRIS_HINT[side]) if movable_iris else None
+        if res is None:
+            save(name + side, arr)
+            continue
+        base, iris, opening, _ = res
+        save(name + side, base)
+        save(name + 'Iris' + side, iris)
+        save(name + 'Open' + side, opening)
 
 
 B = '01_base_layers_corrected'
@@ -137,8 +154,8 @@ save('glasses', glasses)
 
 # ---------- 目（4状態、左右に分割） ----------
 E = '02_eye_expressions_corrected'
-eye_layer('eyeNormal', p(E, 'eyes_normal.png'))
-eye_layer('eyeHalf', p(E, 'eyes_half_closed.png'))
+eye_layer('eyeNormal', p(E, 'eyes_normal.png'), movable_iris=True)
+eye_layer('eyeHalf', p(E, 'eyes_half_closed.png'), movable_iris=True)
 eye_layer('eyeClosed', p(E, 'eyes_closed.png'))
 eye_layer('eyeSmile', p(E, 'eyes_smile.png'))
 
@@ -166,6 +183,8 @@ for key, path in (('mNeutral', p(M, 'mouth_closed_neutral.png')), ('mSmall', p(M
     if key in LIP_BOX_OVERRIDE:  # 口の周りの影まで拾ってしまうものは手で唇の範囲を指定
         fx, fy, fw, fh = LIP_BOX_OVERRIDE[key]
         box = {'fx': fx, 'fy': fy, 'fw': fw, 'fh': fh}
+    # 口の周りの肌を取り除き、唇と口の中だけにする（口を切り替えても周りの肌が変わらない）
+    arr = lip_mask(arr, (box['fx'], box['fy'], box['fw'], box['fh']))
     save(key, arr)
     parts[key].update(box)  # 口の形をなめらかに補間するための唇・口の範囲
 

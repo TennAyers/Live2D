@@ -28,8 +28,11 @@ const IMG_KEYS = [
 ];
 for (const s of SIDES) {
   for (const k of ['eyeNormal', 'eyeHalf', 'eyeClosed', 'eyeSmile',
+    'eyeNormalIris', 'eyeNormalOpen', 'eyeHalfIris', 'eyeHalfOpen',
     'browNormal', 'browAngry', 'browTroubled']) IMG_KEYS.push(k + s);
 }
+// 瞳を動かせる目（通常・半目）。瞳は「目の開いた部分」の中だけに描く
+const IRIS_EYES = ['eyeNormal', 'eyeHalf'];
 
 const DEF = { eyeL: 1, eyeR: 1, smileEye: 0, brow: 0, browAng: 0, blush: 0, headTilt: 0 };
 // mouth: 表情ごとの口の写真、brows: 眉の写真（normal / angry / troubled）
@@ -60,6 +63,12 @@ async function init() {
   const imgs = await Promise.all(IMG_KEYS.map(k => loadImg(PART_DIR + k + '.webp')));
   P = {};
   IMG_KEYS.forEach((k, i) => { P[k] = { img: imgs[i], ...meta[k] }; });
+  // 瞳を目の開いた部分で切り抜くための作業用キャンバス（目の状態・左右ごと）
+  for (const k of IRIS_EYES) for (const s of SIDES) {
+    const o = P[k + 'Open' + s], c = document.createElement('canvas');
+    c.width = o.w + 2; c.height = o.h + 2;
+    P[k + 'Off' + s] = { c, g: c.getContext('2d') };
+  }
   requestAnimationFrame(loop);
 }
 
@@ -115,7 +124,7 @@ function drawPivot(p, px, py, rot = 0, skewX = 0, dx = 0, dy = 0) {
 }
 
 // ---------- 目 ----------
-// 写真の目元をそのまま使う（虹彩だけ別に動かすと人形のような目つきになり不気味なため）
+// 写真の目元をそのまま使い、瞳だけを素材から切り分けてカーソルの方向へ少し動かす
 // 状態の切り替えは「新しい写真を下に不透明で描き、古い写真を上で薄くしていく」ことで、透けて二重に見えないようにする
 function eyeKey(open, smile) {
   if (smile > 0.5) return 'eyeSmile';
@@ -125,7 +134,23 @@ function eyeKey(open, smile) {
 }
 const eyeState = { L: { key: 'eyeNormal', prev: 'eyeNormal', t: 1 }, R: { key: 'eyeNormal', prev: 'eyeNormal', t: 1 } };
 
-function drawEye(s, open, smile, dt) {
+// 目元の写真を描き、瞳を動かせる目なら瞳を視線の分だけずらして「目の開いた部分」の中に描く
+// （瞳の元の位置は素材の段階で白目の色で埋めてあるので、動いても二重にならない）
+function drawEyeState(key, s, alpha, ix, iy) {
+  if (alpha <= 0.01) return;
+  drawPart(P[key + s], alpha);
+  const iris = P[key + 'Iris' + s];
+  if (!iris) return;
+  const op = P[key + 'Open' + s], off = P[key + 'Off' + s], o = off.g;
+  o.globalCompositeOperation = 'source-over';
+  o.clearRect(0, 0, off.c.width, off.c.height);
+  o.drawImage(iris.img, iris.x - op.x + ix, iris.y - op.y + iy);
+  o.globalCompositeOperation = 'destination-in';
+  o.drawImage(op.img, 0, 0);
+  g.save(); g.globalAlpha *= alpha; g.drawImage(off.c, op.x, op.y); g.restore();
+}
+
+function drawEye(s, open, smile, dt, ix, iy) {
   const st = eyeState[s];
   const k = eyeKey(open, smile);
   if (k !== st.key) { st.prev = st.key; st.key = k; st.t = 0; }
@@ -138,8 +163,8 @@ function drawEye(s, open, smile, dt) {
   const wide = st.key === 'eyeNormal' && open > 1.03 ? 1 + (open - 1) * 0.5 : 1;
   g.save();
   if (wide !== 1) { const cx = curP.x + curP.w / 2, cy = curP.y + curP.h / 2; g.translate(cx, cy); g.scale(1, wide); g.translate(-cx, -cy); }
-  drawPart(curP);
-  if (e < 1) drawPart(P[st.prev + s], 1 - e);
+  drawEyeState(st.key, s, 1, ix, iy);
+  if (e < 1) drawEyeState(st.prev, s, 1 - e, ix, iy);
   g.restore();
 }
 
@@ -281,8 +306,10 @@ function loop(now) {
   g.translate(HX + relHeadX, HY + relHeadY); g.rotate(relHeadAngle); g.translate(-HX, -HY);
   drawPart(P.head);
   if (cur.blush > 0.02) drawPart(P.blush, cur.blush * 0.85);
-  drawEye('L', cur.eyeL * blinkV, cur.smileEye, dt);
-  drawEye('R', cur.eyeR * blinkV, cur.smileEye, dt);
+  // 瞳はカーソルの方向へ動かす（実写の目は細いので、横は大きめ・縦は控えめ）
+  const ix = look.x * 8, iy = look.y * 3;
+  drawEye('L', cur.eyeL * blinkV, cur.smileEye, dt, ix, iy);
+  drawEye('R', cur.eyeR * blinkV, cur.smileEye, dt, ix, iy);
   drawBrows();
   // 口：マイクで声が出ているときは推定した母音、それ以外は表情の口
   const talking = speaking || voiceOpenSm > 0.04;
