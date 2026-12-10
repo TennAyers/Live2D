@@ -431,13 +431,47 @@ function showToast(msg) {
   else console.log('[toast]', msg);
 }
 function sendState() {
-  if (api) api.send('avatar-state', { expr: curExpr, mic: micOn, speaking, fx: showFx, view: viewMode });
+  if (api) api.send('avatar-state', { expr: curExpr, auto: autoExpr, mic: micOn, speaking, fx: showFx, view: viewMode, voiceExpr: voiceExprOn });
 }
 
-function setExpr(i) {
-  curExpr = i;
+function applyExpr(i) {
   Object.assign(target, DEF, EXPR[i].v);
   FX_NAMES.forEach(n => { fxTarget[n] = EXPR[i].fx.includes(n) ? 1 : 0; });
+}
+
+// 手動（ボタン・ショートカット）で選んだ表情。声で一時的に変わった後はここに戻る
+function setExpr(i) {
+  curExpr = i;
+  autoExpr = null;
+  applyExpr(i);
+  sendState();
+}
+
+// ---------- 声で表情（笑い声 → 笑顔、驚きの声 → 驚き） ----------
+let autoExpr = null, autoUntil = 0;
+let voiceExprOn = localStorage.getItem('voiceExpr') !== '0';
+const VOICE_EXPR = {
+  laugh: { idx: 1, sec: 3.0 },     // 笑い続けている間は延長
+  surprise: { idx: 4, sec: 1.8 }
+};
+function onVoiceEvent(ev) {
+  const a = VOICE_EXPR[ev];
+  if (!a || !voiceExprOn) return;
+  const now = performance.now();
+  // 笑っている最中の「驚き」は無視（笑い声の途中の高い声で驚き顔にならないように）
+  if (ev === 'surprise' && autoExpr === VOICE_EXPR.laugh.idx && now < autoUntil) return;
+  if (autoExpr !== a.idx) { autoExpr = a.idx; applyExpr(a.idx); sendState(); }
+  autoUntil = Math.max(autoUntil, now + a.sec * 1000);
+  if (ev === 'surprise') autoUntil = now + a.sec * 1000;
+}
+setInterval(() => {
+  if (autoExpr !== null && performance.now() > autoUntil) { autoExpr = null; applyExpr(curExpr); sendState(); }
+}, 100);
+function toggleVoiceExpr() {
+  voiceExprOn = !voiceExprOn;
+  localStorage.setItem('voiceExpr', voiceExprOn ? '1' : '0');
+  if (!voiceExprOn && autoExpr !== null) { autoExpr = null; applyExpr(curExpr); }
+  showToast(voiceExprOn ? '声で表情 ON（笑い声・驚きの声）' : '声で表情 OFF');
   sendState();
 }
 
@@ -476,8 +510,7 @@ addEventListener('keydown', e => {
 // 2) 声帯の振動（基本周波数 70〜450Hz の周期性）がある音だけを「声」と判定
 //    → キーボード・マウスのクリック音、物音、ファンやエアコンの音には反応しない
 // 3) 声の共鳴（フォルマント F1・F2）を LPC 分析で求め、あ・い・う・え・お を判定
-let micStream = null, micCtx = null, micTimer = null;
-
+// ==VOICE-BEGIN==（ここから ==VOICE-END== までは Node でのテストでも読み込む）
 // 日本語母音のフォルマント代表値（男女の中間付近、Hz）
 // （高い声は倍音の影響で F1 が高めに出やすいので、F2 を重視して判定する）
 const VOWEL_PROTO = { a: [820, 1330], i: [320, 2650], u: [380, 1500], e: [500, 2050], o: [510, 900] };
@@ -539,7 +572,7 @@ function classifyVowel(f1, f2) {
   return best;
 }
 
-// 声の周期性（0〜1）。高いほど「声帯が振動している＝声」
+// 声の周期性（c: 0〜1、高いほど「声帯が振動している＝声」）と声の高さ f0（Hz）
 function voicedClarity(x, fs) {
   const n = x.length;
   let mean = 0;
@@ -548,15 +581,130 @@ function voicedClarity(x, fs) {
   const z = new Float64Array(n);
   for (let i = 0; i < n; i++) z[i] = x[i] - mean;
   const lo = Math.floor(fs / 450), hi = Math.min(n - 32, Math.ceil(fs / 70));
-  let best = 0;
+  let best = 0, bestLag = 0;
   for (let l = lo; l <= hi; l++) {
     let s = 0, e1 = 0, e2 = 0;
     for (let i = 0; i + l < n; i++) { const u = z[i], v = z[i + l]; s += u * v; e1 += u * u; e2 += v * v; }
     const c = s / Math.sqrt(e1 * e2 + 1e-12);
-    if (c > best) best = c;
+    if (c > best) { best = c; bestLag = l; }
   }
-  return best;
+  return { c: best, f0: bestLag ? fs / bestLag : 0 };
 }
+
+// 1フレーム（約43msの音、15msごと）を渡すと、話し中か・口の開き・母音・イベント（笑い / 驚き）を返す
+function createVoiceAnalyzer(fs) {
+  let noiseDb = -55;          // 学習した雑音レベル
+  let voicedRun = 0;          // 連続して声と判定したフレーム数
+  let hangover = 0;           // 声の直後の子音・息継ぎをつなぐ猶予時間
+  let speaking = false, vowel = 'a', vowelHold = 0, t = 0;
+  const votes = { a: 0, i: 0, u: 0, e: 0, o: 0 };
+  let f0Avg = 0;              // その人のふだんの声の高さ（対数で平均）
+
+  // --- 笑い声：短い「は」「へ」などが 1秒に3〜7回、同じ母音・同じ間隔で、毎回しっかり途切れながら続く ---
+  const bursts = [];          // 直近の音の粒 { start, dur, vowel }
+  let cur = null, gapMin = Infinity, lastPeak = 0;
+  // --- 驚き：しばらく静かな後に、急に大きく高い声が短く出て、すぐ終わる（「えっ」「わっ」） ---
+  let lastSpeechEnd = -10, utt = null;
+
+  function closeBurst(events) {
+    const vs = cur.vowels; let dom = null, dn = 0, tot = 0;
+    for (const k in vs) { tot += vs[k]; if (vs[k] > dn) { dn = vs[k]; dom = k; } }
+    bursts.push({ start: cur.start, dur: cur.end - cur.start + 0.015, vowel: dn >= tot * 0.5 ? dom : null, dip: cur.dip });
+    cur = null;
+    while (bursts.length && t - bursts[0].start > 2.0) bursts.shift();
+    // 直近3粒で判定
+    if (bursts.length >= 3) {
+      const b = bursts.slice(-3);
+      const ioi1 = b[1].start - b[0].start, ioi2 = b[2].start - b[1].start;
+      const okIoi = [ioi1, ioi2].every(v => v >= 0.13 && v <= 0.36) && Math.max(ioi1, ioi2) / Math.min(ioi1, ioi2) < 1.45;
+      const okDur = b.every(x => x.dur >= 0.04 && x.dur <= 0.24);
+      const okDip = b[1].dip >= 9 && b[2].dip >= 9; // 粒と粒のあいだでしっかり音が下がる（息の「h」や無音）
+      const okVowel = b[0].vowel && b[0].vowel === b[1].vowel && b[1].vowel === b[2].vowel;
+      if (okIoi && okDur && okDip && okVowel) events.push('laugh');
+    }
+  }
+
+  return {
+    get speaking() { return speaking; },
+    frame(x, dtm) {
+      t += dtm;
+      const events = [];
+      let sum = 0;
+      for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+      const db = 10 * Math.log10(sum / x.length + 1e-12);
+
+      // 雑音レベル：静かなときは素早く下げ、声でないときだけゆっくり上げる
+      if (db < noiseDb) noiseDb += (db - noiseDb) * 0.3;
+      else if (!speaking) noiseDb += Math.min(db - noiseDb, 2.5 * dtm);
+      noiseDb = Math.max(-80, Math.min(-25, noiseDb));
+      const snr = db - noiseDb;
+
+      const loudEnough = snr > 9 && db > -52;
+      const vc = loudEnough ? voicedClarity(x, fs) : { c: 0, f0: 0 };
+      const voiced = loudEnough && vc.c > 0.55;
+      voicedRun = voiced ? voicedRun + 1 : 0;
+
+      // 2フレーム（約30ms）以上続いた声で話し始めと判定。単発のクリック音などは無視
+      if (voicedRun >= 2) hangover = 0.16;
+      else if (speaking && snr > 12) hangover = Math.max(hangover, 0.06);
+      hangover -= dtm;
+      const wasSpeaking = speaking;
+      speaking = hangover > 0;
+
+      // 母音：声のフレームだけで判定し、数フレームの投票でブレを抑える
+      let fv = null;
+      vowelHold -= dtm;
+      if (voiced) {
+        const fm = formants(x, fs);
+        if (fm) {
+          fv = classifyVowel(fm.f1, fm.f2);
+          for (const k in votes) votes[k] *= 0.6;
+          votes[fv] += 1;
+          let best = vowel;
+          for (const k in votes) if (votes[k] > votes[best] + 0.35) best = k;
+          if (best !== vowel && vowelHold <= 0) { vowel = best; vowelHold = 0.08; }
+        }
+      }
+
+      // 笑い声：声の粒を切り出す
+      const on = voiced && snr > 12;
+      if (on) {
+        if (!cur) cur = { start: t, end: t, peak: snr, vowels: {}, dip: Number.isFinite(gapMin) ? (lastPeak - gapMin) : 0 };
+        cur.end = t; cur.peak = Math.max(cur.peak, snr);
+        if (fv) cur.vowels[fv] = (cur.vowels[fv] || 0) + 1;
+        gapMin = Infinity;
+      } else {
+        gapMin = Math.min(gapMin, snr);
+        if (cur && t - cur.end > 0.03) { lastPeak = cur.peak; closeBurst(events); }
+      }
+
+      // 驚き：ひとまとまりの発声（utt）ごとに判定
+      if (speaking && !wasSpeaking) {
+        utt = { start: t, quietBefore: t - lastSpeechEnd, peak: snr, peakAt: t, f0max: 0, voicedFrames: 0, lastVoiced: t };
+      }
+      if (utt && speaking) {
+        if (snr > utt.peak) { utt.peak = snr; utt.peakAt = t; }
+        if (voiced) { utt.voicedFrames++; utt.lastVoiced = t; if (vc.f0 > utt.f0max) utt.f0max = vc.f0; }
+      }
+      if (!speaking && wasSpeaking && utt) {
+        const dur = utt.lastVoiced - utt.start;
+        const high = f0Avg > 0 && utt.f0max > f0Avg * 1.25;
+        if (utt.quietBefore >= 0.5 && dur >= 0.06 && dur <= 0.5 && utt.peak >= 22 &&
+            utt.peakAt - utt.start <= 0.12 && utt.voicedFrames >= 3 && high) events.push('surprise');
+        lastSpeechEnd = t;
+        utt = null;
+      }
+      // ふだんの声の高さを学習（はっきりした声だけ）
+      if (voiced && vc.c > 0.7 && vc.f0 > 70) f0Avg = f0Avg ? Math.exp(Math.log(f0Avg) * 0.985 + Math.log(vc.f0) * 0.015) : vc.f0;
+
+      const open = speaking ? Math.max(0.12, Math.min(1, (snr - 8) / 22)) : 0;
+      return { speaking, open, vowel, events, snr, voiced, f0: vc.f0 };
+    }
+  };
+}
+// ==VOICE-END==
+
+let micStream = null, micCtx = null, micTimer = null;
 
 function stopMic(quiet) {
   if (micTimer) clearInterval(micTimer);
@@ -587,14 +735,8 @@ async function startMic() {
 
   const raw = new Float32Array(an.fftSize);
   const dec = Math.max(1, Math.round(micCtx.sampleRate / 11025)); // 約11kHz に間引いて解析
-  const fs = micCtx.sampleRate / dec;
   const x = new Float64Array(Math.floor(an.fftSize / dec));
-
-  let noiseDb = -55;          // 学習した雑音レベル
-  let voicedRun = 0;          // 連続して声と判定したフレーム数
-  let hangover = 0;           // 声の直後の子音・息継ぎをつなぐ猶予時間
-  const votes = { a: 0, i: 0, u: 0, e: 0, o: 0 };
-  let vowelHold = 0;
+  const va = createVoiceAnalyzer(micCtx.sampleRate / dec);
   let lastT = performance.now();
 
   micOn = true;
@@ -605,44 +747,14 @@ async function startMic() {
     if (!micStream) return;
     const now = performance.now(), dtm = Math.min(0.1, (now - lastT) / 1000); lastT = now;
     an.getFloatTimeDomainData(raw);
-    let sum = 0;
-    for (let i = 0; i < x.length; i++) { const v = raw[i * dec]; x[i] = v; sum += v * v; }
-    const db = 10 * Math.log10(sum / x.length + 1e-12);
-
-    // 雑音レベル：静かなときは素早く下げ、声でないときだけゆっくり上げる
-    if (db < noiseDb) noiseDb += (db - noiseDb) * 0.3;
-    else if (!speaking) noiseDb += Math.min(db - noiseDb, 2.5 * dtm);
-    noiseDb = Math.max(-80, Math.min(-25, noiseDb));
-    const snr = db - noiseDb;
-
-    const loudEnough = snr > 9 && db > -52;
-    const clarity = loudEnough ? voicedClarity(x, fs) : 0;
-    const voiced = loudEnough && clarity > 0.55;
-    voicedRun = voiced ? voicedRun + 1 : 0;
-
-    // 2フレーム（約30ms）以上続いた声で話し始めと判定。単発のクリック音などは無視
-    if (voicedRun >= 2) hangover = 0.16;
-    else if (speaking && snr > 12) hangover = Math.max(hangover, 0.06);
-    hangover -= dtm;
-    const wasSpeaking = speaking;
-    speaking = hangover > 0;
-    if (speaking !== wasSpeaking) sendState();
-
-    voiceOpen = speaking ? Math.max(0.12, Math.min(1, (snr - 8) / 22)) : 0;
-
-    // 母音：声のフレームだけで判定し、数フレームの投票でブレを抑える
-    vowelHold -= dtm;
-    if (voiced) {
-      const fm = formants(x, fs);
-      if (fm) {
-        const v = classifyVowel(fm.f1, fm.f2);
-        for (const k in votes) votes[k] *= 0.6;
-        votes[v] += 1;
-        let best = micVowel;
-        for (const k in votes) if (votes[k] > votes[best] + 0.35) best = k;
-        if (best !== micVowel && vowelHold <= 0) { micVowel = best; vowelHold = 0.08; }
-      }
-    }
+    for (let i = 0; i < x.length; i++) x[i] = raw[i * dec];
+    const r = va.frame(x, dtm);
+    const was = speaking;
+    speaking = r.speaking;
+    voiceOpen = r.open;
+    micVowel = r.vowel;
+    if (speaking !== was) sendState();
+    for (const ev of r.events) onVoiceEvent(ev);
   }, 15);
 }
 
@@ -670,6 +782,7 @@ if (api) {
     else if (c.type === 'mic') toggleMic();
     else if (c.type === 'fx') toggleFx();
     else if (c.type === 'view') toggleView();
+    else if (c.type === 'voiceExpr') toggleVoiceExpr();
   });
 }
 

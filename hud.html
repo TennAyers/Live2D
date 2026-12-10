@@ -41,6 +41,7 @@ body.toast-only .surface, body.toast-only .panel{display:none}
 .btn.warn{background:var(--patch);color:#fff}
 .btn.danger:hover{background:#e04848;color:#fff}
 .expr-btn{width:28px;height:28px;padding:0;font-size:12px}
+.expr-btn.auto{box-shadow:inset 0 0 0 2px var(--ice)}
 .note{font-size:10px;color:#9fb3c6;background:rgba(21,29,43,.85);border-radius:6px;padding:1px 7px}
 
 .toast{
@@ -60,6 +61,7 @@ body.toast-only .toast{top:2px !important}
   <div class="bar" id="exprBar"></div>
   <div class="bar">
     <button class="btn" id="bMic" title="マイク口パク (Ctrl+Shift+M)">マイク</button>
+    <button class="btn on" id="bVx" title="マイク使用中、笑い声で笑顔・驚きの声で驚き顔に自動で切り替え">声で表情</button>
     <button class="btn on" id="bFx" title="涙・汗・ハートなどの演出 ON/OFF">演出</button>
     <button class="btn" id="bView" title="アップ / 全体切替">全体</button>
     <button class="btn" id="bSmall" title="小さく（キャラの上でホイールでも可）">－</button>
@@ -87,6 +89,8 @@ const exprBtns = EXPR.map(([label, name], i) => {
 const bMic = document.getElementById('bMic'), bFx = document.getElementById('bFx'), bView = document.getElementById('bView');
 bMic.onclick = () => cmd('mic');
 bFx.onclick = () => cmd('fx');
+const bVx = document.getElementById('bVx');
+bVx.onclick = () => cmd('voiceExpr');
 bView.onclick = () => cmd('view');
 document.getElementById('bLock').onclick = () => cmd('lock');
 document.getElementById('bQuit').onclick = () => cmd('quit');
@@ -121,7 +125,11 @@ addEventListener('wheel', e => {
 
 function applyState(s) {
   if (!s) return;
-  exprBtns.forEach((b, j) => b.classList.toggle('on', j === s.expr));
+  exprBtns.forEach((b, j) => {
+    b.classList.toggle('on', j === s.expr);
+    b.classList.toggle('auto', s.auto === j && j !== s.expr); // 声で一時的に切り替わっている表情
+  });
+  bVx.classList.toggle('on', !!s.voiceExpr);
   bMic.classList.toggle('warn', !!s.mic);
   bMic.textContent = s.mic ? (s.speaking ? '口パク中 ●' : '口パク中') : 'マイク';
   bFx.classList.toggle('on', !!s.fx);
