@@ -157,6 +157,17 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1700);
 }
 
+// 押している間はメイン側にパネルを消さないよう伝える。
+// 押した通知なしに離した通知だけ届いたら入力が詰まっているので、窓を作り直してもらう
+let pressed = false;
+addEventListener('pointerdown', () => { pressed = true; if (api) api.send('hud-press', true); }, true);
+addEventListener('pointerup', () => {
+  if (!pressed) { if (api) api.send('hud-stuck'); return; }
+  pressed = false;
+  if (api) api.send('hud-press', false);
+}, true);
+addEventListener('pointercancel', () => { if (pressed) { pressed = false; if (api) api.send('hud-press', false); } }, true);
+
 if (api) {
   api.on('avatar-state', applyState);
   api.on('toast', showToast);
