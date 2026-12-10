@@ -61,6 +61,10 @@ def split_lr(arr, split_x):
 save('hairBack', load(os.path.join(FRONT, '01_Layer1_BackHair_Solid.png')))
 save('neck', load(os.path.join(FRONT, '02a_Layer2_NeckAndShoulders_Only.png')))
 save('outfit', load(os.path.join(FRONT, '04_Layer4_Outfit_ParkaAndScarf.png')))
+# 元素材の服レイヤーはマフラーが目の高さまで来ていて約180px上にずれているため、
+# マフラーがあごのすぐ下で首に巻かれ、フードのファーが肩の高さに来る位置まで下げる
+OUTFIT_OFFSET_Y = 180
+parts['outfit']['y'] += OUTFIT_OFFSET_Y
 save('head', load(os.path.join(FRONT, '02c_Layer2_HeadBase_BlankFace.png')))
 save('bangs', load(os.path.join(FRONT, '05a_Layer5_FrontHair_CenterBangsAndAhoge.png')))
 save('sideL', load(os.path.join(FRONT, '05b_Layer5_SideHair_Left.png')))
