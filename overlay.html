@@ -19,15 +19,15 @@ html,body{margin:0;width:100%;height:100%;background:transparent !important;over
 <canvas id="cv"></canvas>
 
 <script>
-// ---------- パーツ定義（assets/real：実写版 1752x2336 レイヤー。tools/build_assets_real.py で生成） ----------
+// ---------- パーツ定義（assets/real：実写版 1752x2336 レイヤー v3。tools/build_assets_real.py で生成） ----------
 const PART_DIR = 'assets/real/';
 const SIDES = ['L', 'R'];
 const IMG_KEYS = [
   'hairBack', 'neck', 'head', 'outfit', 'bangs', 'sideL', 'sideR', 'glasses', 'blush',
-  'mNeutral', 'mSmile', 'mA', 'mI', 'mU', 'mE', 'mO'
+  'mNeutral', 'mSmall', 'mSmile', 'mA', 'mI', 'mU', 'mE', 'mO'
 ];
 for (const s of SIDES) {
-  for (const k of ['eyeNormal', 'eyeHalf', 'eyeClosed', 'eyeSmile', 'eyeSclera', 'eyeIris', 'eyeHighlight', 'eyeLashUp', 'eyeLashLow',
+  for (const k of ['eyeNormal', 'eyeHalf', 'eyeClosed', 'eyeSmile',
     'browNormal', 'browAngry', 'browTroubled']) IMG_KEYS.push(k + s);
 }
 
@@ -60,12 +60,6 @@ async function init() {
   const imgs = await Promise.all(IMG_KEYS.map(k => loadImg(PART_DIR + k + '.webp')));
   P = {};
   IMG_KEYS.forEach((k, i) => { P[k] = { img: imgs[i], ...meta[k] }; });
-  // 虹彩を白目の形で切り抜くための作業用キャンバス（片目ずつ）
-  for (const s of SIDES) {
-    const sc = P['eyeSclera' + s];
-    const off = document.createElement('canvas'); off.width = sc.w; off.height = sc.h;
-    P['eyeOff' + s] = { c: off, g: off.getContext('2d') };
-  }
   requestAnimationFrame(loop);
 }
 
@@ -75,8 +69,9 @@ const cv = document.getElementById('cv'), g = cv.getContext('2d', { willReadFreq
 // 幅（w）と上端（top）で決めるカメラ。窓が縦に長くなっても頭の大きさは変わらず、体が下まで見える
 // （bust の w・top は main.js の VIEW_W・VIEW_TOP と対応）
 const VIEWS = {
-  bust: { cx: 921, top: 360, w: 1752, h: 1400 }, // 横幅＝キャラ全体（左右の肩・袖まで見切れない）
-  full: { cx: 921, top: 320, w: 1820, h: 2040 }
+  // h は「上端〜素材の下端（2336）」。窓が低くても全身が入るよう縮小し、下端（体の一番下）を窓の下にそろえる
+  bust: { cx: 921, top: 360, w: 1752, h: 1976 }, // 横幅＝キャラ全体（左右の肩・袖まで見切れない）
+  full: { cx: 921, top: 300, w: 1900, h: 2036 }  // 少し引いた全体表示
 };
 let viewMode = 'bust', isLocked = false;
 const view = { ...VIEWS.bust };
@@ -197,7 +192,7 @@ function drawMouth(dt, talking) {
   const a = P[m.from], b = P[m.to];
   const box = lerpBox(lipBox(a), lipBox(b), k);
   // 口パク中は声の大きさで開き具合を連続的に補間（閉じ口には適用しない）
-  const wantOpen = talking && m.to !== 'mNeutral' ? (0.78 + Math.min(1, voiceOpenSm) * 0.26) : 1;
+  const wantOpen = talking && m.to !== 'mNeutral' && m.to !== 'mSmall' ? (0.78 + Math.min(1, voiceOpenSm) * 0.26) : 1;
   m.open += (wantOpen - m.open) * Math.min(1, dt * 18);
   if (Math.abs(m.open - 1) > 0.005) {
     const cy = box.y + box.h * 0.35;
@@ -237,10 +232,10 @@ function loop(now) {
   view.h += (vt.h - view.h) * camK;
 
   const W = cv.width, H = cv.height;
-  // 通常は幅に合わせる。横長の窓（ブラウザでの確認時など）や全体表示では高さ側にも収める
+  // 幅・高さの両方に収める（体の下端が見切れない）。余った高さは上側に回し、キャラは窓の下端に立たせる
   const s = Math.min(W / view.w, H / view.h);
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
-  g.setTransform(s, 0, 0, s, W / 2 - view.cx * s, -view.top * s);
+  g.setTransform(s, 0, 0, s, W / 2 - view.cx * s, H - (view.top + view.h) * s);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
 
   const breath = Math.sin(t * 1.75);
@@ -255,6 +250,8 @@ function loop(now) {
 
   const hairBSkew = stepSpring(phys.hairB, -headAngleTotal * 0.25 + Math.sin(t * 1.05) * 0.006, 30, 5.5, dt);
   const bangsSkew = stepSpring(phys.bangs, -headAngleTotal * 0.15 + Math.sin(t * 1.3) * 0.005, 42, 6.5, dt);
+  const sideLSkew = stepSpring(phys.sideL, -headAngleTotal * 0.2 + Math.sin(t * 1.2 + 0.7) * 0.006, 36, 6, dt);
+  const sideRSkew = stepSpring(phys.sideR, -headAngleTotal * 0.2 + Math.sin(t * 1.2 + 1.9) * 0.006, 36, 6, dt);
 
   // 体座標系
   g.save();
@@ -280,7 +277,8 @@ function loop(now) {
   drawBrows();
   // 口：マイクで声が出ているときは推定した母音、それ以外は表情の口
   const talking = speaking || voiceOpenSm > 0.04;
-  setMouth(talking ? MOUTH_KEYS[micVowel] : fade.mouth.key, now);
+  // 声が小さいとき（話し始め・語尾）は「小さく開いた口」をはさみ、閉じ口⇔母音の切り替えをなめらかにする
+  setMouth(talking ? (voiceOpenSm < 0.32 ? 'mSmall' : MOUTH_KEYS[micVowel]) : fade.mouth.key, now);
   drawMouth(dt, talking);
   g.restore();
 
@@ -290,7 +288,9 @@ function loop(now) {
   // 前髪・メガネ（頭グループと同じ動き）
   g.save();
   g.translate(HX + relHeadX, HY + relHeadY); g.rotate(relHeadAngle); g.translate(-HX, -HY);
-  // 横髪レイヤー（5B/5C）は参考写真にない長い毛束で顔のバランスが崩れるため使わない
+  // 横髪（v3 で耳の上にかかる短い髪に修正済み）。根元（こめかみの上）を支点に少し揺らす
+  drawPivot(P.sideL, 700, 500, 0, sideLSkew);
+  drawPivot(P.sideR, 1180, 530, 0, sideRSkew);
   drawPivot(P.bangs, 921, 440, 0, bangsSkew);
   if (showGlasses) drawPart(P.glasses);
   g.restore();

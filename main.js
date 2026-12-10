@@ -76,29 +76,24 @@ function setLockState(locked) {
 
 // サイズを固定したまま位置・サイズを設定する（setResizable の切替はしない：
 // 透過フレームレスウィンドウでトグルすると Windows がタイトルバーと背景を描いてしまう）
-// 「画面の下まで表示」：窓の下端をいるモニターの底面まで自動で伸ばし、体が見切れないようにする
+// 「全身を画面内に収める」：窓が画面の下や横にはみ出さない位置へ自動で寄せ、体の下端まで見切れないようにする
 let autoFit = true;
 // 窓の幅＝キャラ全体の横幅（左右の肩・袖まで見切れない）。overlay.html の VIEWS.bust（幅1752・上端360）と対応
 const VIEW_W = 1752, VIEW_TOP = 360, CANVAS_H = 2336;
-const BUST_RATIO = 540 / 676;                       // 自動で伸ばさないときの縦横比
-const FULL_RATIO = (CANVAS_H - VIEW_TOP) / VIEW_W;  // 頭の上〜服の下端まで全部見えるときの縦横比
+// 窓の縦横比は常に「頭の上〜体の下端まで全部見える」比率にする（overlay.html 側も全身が収まるように描く）
+const FULL_RATIO = (CANVAS_H - VIEW_TOP) / VIEW_W;
 // 以前の版（カメラ幅約1167）で保存された幅を、頭の大きさが変わらないよう換算する倍率
 const OLD_TO_NEW_W = VIEW_W / 1167;
 const MIN_W = 300, MAX_W = 1500;
-function fitHeight(x, y, width) {
-  const d = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + 20) }).bounds;
-  const toBottom = d.y + d.height - Math.round(y);
-  return Math.max(Math.round(width * 0.9), Math.min(Math.round(width * FULL_RATIO), toBottom));
-}
-
 function applyBounds(x, y, width, height) {
   if (!win || win.isDestroyed()) return;
   if (autoFit) {
-    // 左右・上はモニターからはみ出さない位置に収め（キャラが画面端で見切れない）、下はモニターの底面まで伸ばす
-    const d = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + 20) }).bounds;
+    // 窓全体（＝頭の上から体の下端まで）がモニターからはみ出さない位置に収める。
+    // 画面より背が高いときは画面の高さに合わせる（overlay.html 側で全身が入るよう縮小して描く）
+    const d = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + height / 2) }).bounds;
+    height = Math.min(Math.round(width * FULL_RATIO), d.height);
     x = Math.max(d.x, Math.min(d.x + d.width - width, x));
-    y = Math.max(d.y, Math.min(d.y + d.height - 200, y));
-    height = fitHeight(x, y, width);
+    y = Math.max(d.y, Math.min(d.y + d.height - height, y));
   }
   winSize = { width, height };
   win.setBounds({ x: Math.round(x), y: Math.round(y), width, height });
@@ -107,7 +102,7 @@ function applyBounds(x, y, width, height) {
 function resetPosition() {
   if (!win || win.isDestroyed()) return;
   const { workArea } = screen.getPrimaryDisplay();
-  const w = 676, h = 540;
+  const w = 676, h = Math.round(w * FULL_RATIO);
   const x = workArea.x + workArea.width - w - 20;
   const y = workArea.y + workArea.height - h - 10;
   applyBounds(x, y, w, h);
@@ -144,7 +139,7 @@ function updateTrayMenu() {
       ]
     },
     {
-      label: '画面の下まで表示（縦に自動で伸ばす）',
+      label: '全身を画面内に収める（下端が見切れないよう位置を調整）',
       type: 'checkbox',
       checked: autoFit,
       click: (item) => {
@@ -152,7 +147,7 @@ function updateTrayMenu() {
         saveConfig({ autoFit });
         if (win && !win.isDestroyed()) {
           const b = win.getBounds();
-          applyBounds(b.x, b.y, winSize.width, Math.round(winSize.width * BUST_RATIO));
+          applyBounds(b.x, b.y, winSize.width, Math.round(winSize.width * FULL_RATIO));
           saveConfig({ x: b.x, y: b.y, ...winSize });
         }
       }
@@ -189,7 +184,7 @@ function createWindow() {
   // 以前の版の保存幅は換算（キャラの頭の大きさを保ったまま、左右に広げる）
   const savedW = cfg.width ? (cfg.layout === 2 ? cfg.width : cfg.width * OLD_TO_NEW_W) : 676;
   const width = Math.max(MIN_W, Math.min(MAX_W, Math.round(savedW)));
-  const height = Math.max(240, Math.min(1600, Math.round(cfg.layout === 2 && cfg.height ? cfg.height : width * BUST_RATIO)));
+  const height = Math.max(240, Math.min(1600, Math.round(width * FULL_RATIO)));
   // 中心位置を保ったまま広げる
   const oldW = cfg.width || width;
   const x = typeof cfg.x === 'number' ? Math.round(cfg.x + (cfg.layout === 2 ? 0 : (oldW - width) / 2)) : workArea.x + workArea.width - width - 20;
@@ -417,10 +412,10 @@ ipcMain.on('resize-window', (_e, factor) => {
   if (drag) return;
   const b = win.getBounds();
   const nw = Math.max(MIN_W, Math.min(MAX_W, Math.round(winSize.width * factor)));
-  const nh = Math.round(nw * BUST_RATIO);
-  // 頭の位置（上端）を基準に左右中央でサイズ変更。自動で下まで伸ばす設定なら高さは fitHeight で決まる
+  const nh = Math.round(nw * FULL_RATIO);
+  // 足もと（下端）を基準に左右中央でサイズ変更（画面の下に置いたキャラがそのまま大きく・小さくなる）
   const nx = Math.round(b.x + (winSize.width - nw) * 0.5);
-  const ny = autoFit ? b.y : Math.round(b.y + (winSize.height - nh));
+  const ny = Math.round(b.y + (winSize.height - nh));
   applyBounds(nx, ny, nw, nh);
   saveConfig({ x: nx, y: ny, ...winSize });
 });
