@@ -11,7 +11,7 @@ let alwaysOnTop = true;
 // ドラッグ中の状態（メインプロセス側でカーソル位置から絶対座標で移動。サイズは固定）
 let drag = null; // { offX, offY, w, h }
 // 現在のウィンドウサイズ（DPI 丸めで getBounds() のサイズがずれて肥大化するのを防ぐため自前で保持）
-let winSize = { width: 420, height: 540 };
+let winSize = { width: 676, height: 540 };
 
 // 動作確認用に設定の保存先を切り替えられるようにする（通常は未設定）
 if (process.env.OVERLAY_USER_DATA) app.setPath('userData', process.env.OVERLAY_USER_DATA);
@@ -20,8 +20,9 @@ if (process.env.OVERLAY_USER_DATA) app.setPath('userData', process.env.OVERLAY_U
 let followBasis = 'primary';
 // 操作パネルの表示状態
 let avatarHover = false, hoverUntil = 0, toastUntil = 0;
-let hudShown = false, hudBar = false, lastAvatarState = null;
+let lastAvatarState = null;
 const HUD_W = 400, HUD_H = 132;
+const PANEL_RATIO = 0.74; // 窓の幅に対する「胸のあたり」の高さ（パネル下端）
 const dbg = (...a) => { if (process.env.OVERLAY_DEBUG) console.log(...a); };
 
 const CONFIG_PATH = () => path.join(app.getPath('userData'), 'overlay-config.json');
@@ -37,7 +38,7 @@ function loadConfig() {
 function saveConfig(patch) {
   try {
     const cur = loadConfig();
-    fs.writeFileSync(CONFIG_PATH(), JSON.stringify({ ...cur, ...patch }, null, 2));
+    fs.writeFileSync(CONFIG_PATH(), JSON.stringify({ ...cur, ...patch, layout: 2 }, null, 2));
   } catch {
     // 保存失敗時は無視
   }
@@ -77,8 +78,13 @@ function setLockState(locked) {
 // 透過フレームレスウィンドウでトグルすると Windows がタイトルバーと背景を描いてしまう）
 // 「画面の下まで表示」：窓の下端をいるモニターの底面まで自動で伸ばし、体が見切れないようにする
 let autoFit = true;
-const BUST_RATIO = 540 / 420;          // 通常（バストアップ）の縦横比
-const FULL_RATIO = (2336 - 260) / 1089; // 頭の上〜足元まで全部見えるときの縦横比（overlay.html の VIEWS.bust と対応）
+// 窓の幅＝キャラ全体の横幅（左右の髪・袖まで見切れない）。overlay.html の VIEWS.bust（幅1752・上端200）と対応
+const VIEW_W = 1752, VIEW_TOP = 200, CANVAS_H = 2336;
+const BUST_RATIO = 540 / 676;                       // 自動で伸ばさないときの縦横比
+const FULL_RATIO = (CANVAS_H - VIEW_TOP) / VIEW_W;  // 頭の上〜足元まで全部見えるときの縦横比
+// 以前の版（カメラ幅1089）で保存された幅を、頭の大きさが変わらないよう換算する倍率
+const OLD_TO_NEW_W = VIEW_W / 1089;
+const MIN_W = 300, MAX_W = 1500;
 function fitHeight(x, y, width) {
   const d = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + 20) }).bounds;
   const toBottom = d.y + d.height - Math.round(y);
@@ -87,7 +93,13 @@ function fitHeight(x, y, width) {
 
 function applyBounds(x, y, width, height) {
   if (!win || win.isDestroyed()) return;
-  if (autoFit) height = fitHeight(x, y, width);
+  if (autoFit) {
+    // 左右・上はモニターからはみ出さない位置に収め（キャラが画面端で見切れない）、下はモニターの底面まで伸ばす
+    const d = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + 20) }).bounds;
+    x = Math.max(d.x, Math.min(d.x + d.width - width, x));
+    y = Math.max(d.y, Math.min(d.y + d.height - 200, y));
+    height = fitHeight(x, y, width);
+  }
   winSize = { width, height };
   win.setBounds({ x: Math.round(x), y: Math.round(y), width, height });
 }
@@ -95,7 +107,7 @@ function applyBounds(x, y, width, height) {
 function resetPosition() {
   if (!win || win.isDestroyed()) return;
   const { workArea } = screen.getPrimaryDisplay();
-  const w = 420, h = 540;
+  const w = 676, h = 540;
   const x = workArea.x + workArea.width - w - 20;
   const y = workArea.y + workArea.height - h - 10;
   applyBounds(x, y, w, h);
@@ -174,9 +186,13 @@ function createWindow() {
   const cfg = loadConfig();
   const { workArea } = screen.getPrimaryDisplay();
   // 過去のバージョンで肥大化したサイズが保存されていても範囲内に戻す
-  const width = Math.max(240, Math.min(920, Math.round(cfg.width || 420)));
-  const height = Math.max(300, Math.min(1150, Math.round(cfg.height || 540)));
-  const x = typeof cfg.x === 'number' ? cfg.x : workArea.x + workArea.width - width - 20;
+  // 以前の版の保存幅は換算（キャラの頭の大きさを保ったまま、左右に広げる）
+  const savedW = cfg.width ? (cfg.layout === 2 ? cfg.width : cfg.width * OLD_TO_NEW_W) : 676;
+  const width = Math.max(MIN_W, Math.min(MAX_W, Math.round(savedW)));
+  const height = Math.max(240, Math.min(1600, Math.round(cfg.layout === 2 && cfg.height ? cfg.height : width * BUST_RATIO)));
+  // 中心位置を保ったまま広げる
+  const oldW = cfg.width || width;
+  const x = typeof cfg.x === 'number' ? Math.round(cfg.x + (cfg.layout === 2 ? 0 : (oldW - width) / 2)) : workArea.x + workArea.width - width - 20;
   const y = typeof cfg.y === 'number' ? cfg.y : workArea.y + workArea.height - height - 10;
 
   if (cfg.followBasis === 'avatar') followBasis = 'avatar';
@@ -273,7 +289,7 @@ function createHud() {
     // OBS のウィンドウキャプチャ（タイトル空の electron.exe）がアバター窓と取り違えないよう、別のタイトルを付ける
     title: 'Live2D 操作パネル',
     width: HUD_W,
-    height: HUD_H,
+    height: HUD_H * 3,
     show: false,
     transparent: true,
     frame: false,
@@ -304,44 +320,58 @@ function createHud() {
     if (lastAvatarState) hud.webContents.send('avatar-state', lastAvatarState);
   });
   hud.on('closed', () => { hud = null; });
+  hud.webContents.setIgnoreMenuShortcuts(true);
 }
 
 const inRect = (pt, r) => pt.x >= r.x && pt.x < r.x + r.width && pt.y >= r.y && pt.y < r.y + r.height;
 
+// 操作レイヤーはアバター窓の全体（パネルがはみ出すときは左右に広げた範囲）を覆う。
+// ホバー中はこのレイヤーがマウスを受け取るので、キャラをそのままドラッグで移動・ホイールで拡大縮小できる。
 function hudRect(b) {
-  return {
-    x: Math.round(b.x + b.width / 2 - HUD_W / 2),
-    // 縦に長い窓でも、バストアップ相当（胸のあたり）の高さに出す
-    y: Math.round(b.y + Math.min(b.height, b.width * BUST_RATIO) - HUD_H - 2),
-    width: HUD_W,
-    height: HUD_H
-  };
+  const w = Math.max(b.width, HUD_W);
+  return { x: Math.round(b.x + b.width / 2 - w / 2), y: b.y, width: w, height: b.height };
+}
+// パネル（ボタン列）の下端：縦に長い窓でも胸のあたり
+function panelBottom(b) { return Math.round(Math.min(b.height, b.width * PANEL_RATIO)) - 6; }
+// トーストだけ出すときの小さな範囲（クリックの邪魔をしない）
+function toastRect(b) {
+  return { x: Math.round(b.x + b.width / 2 - 150), y: Math.round(b.y + panelBottom(b) - HUD_H), width: 300, height: 34 };
+}
+
+let hudMode = 'off', hudBoundsKey = '', lastLayoutKey = '';
+// 余白をクリックしてレイヤーを消した直後は、もう一度キャラに乗るまで再表示しない
+let missLock = false;
+function setHudBounds(r) {
+  const key = `${r.x},${r.y},${r.width},${r.height}`;
+  if (key !== hudBoundsKey) { hudBoundsKey = key; hud.setBounds(r); }
 }
 
 function updateHud(pt, b) {
   if (!hud || hud.isDestroyed()) return;
   const now = Date.now();
-  const r = hudRect(b);
   const visible = win.isVisible();
-  // 移動中はパネルもカーソルと一緒に動くので、カーソルがパネルの外に出たらボタンを離したとみなして終了（保険）
-  if (drag && !inRect(pt, { x: r.x - 40, y: r.y - 40, width: r.width + 80, height: r.height + 80 })) endDrag();
-  if (visible && ((avatarHover && inRect(pt, b)) || (hudShown && hudBar && inRect(pt, r)))) hoverUntil = now + 450;
-  // ドラッグ中はパネルの「移動」ボタンがマウスを捕まえているので表示したままにする
-  const bar = visible && !isLocked && (!!drag || now < hoverUntil);
-  const show = bar || (visible && now < toastUntil);
+  const full = hudRect(b);
+  // 移動中はレイヤーもカーソルと一緒に動く。範囲外に出たらボタンを離したとみなして終了（保険）
+  // （画面端で窓が止まってもカーソルは先に進めるので、かなり余裕を持たせる）
+  if (drag && !inRect(pt, { x: full.x - 300, y: full.y - 300, width: full.width + 600, height: full.height + 600 })) endDrag();
+  // 表示のきっかけ：キャラの不透明な部分に乗った。表示中は操作レイヤーの範囲内にいる限り出し続ける
+  if (visible && avatarHover && inRect(pt, b)) { hoverUntil = now + 450; missLock = false; }
+  if (visible && !missLock && hudMode === 'full' && inRect(pt, full)) hoverUntil = now + 450;
+  const wantFull = visible && !isLocked && (!!drag || now < hoverUntil);
+  const mode = wantFull ? 'full' : (visible && now < toastUntil ? 'toast' : 'off');
+  if (process.env.OVERLAY_DEBUG && (now % 400 < 17)) dbg('tick', pt, 'hover', avatarHover, 'mode', mode);
 
-  if (show) {
-    hud.setBounds(r);
-    if (!hudShown) { setHudProtection(true); hud.showInactive(); hud.moveTop(); hudShown = true; }
-  } else if (hudShown) {
-    hud.hide(); hudShown = false;
-    setHudProtection(false);
+  if (mode === 'off') {
+    if (hudMode !== 'off') { hud.hide(); setHudProtection(false); hudBoundsKey = ''; lastLayoutKey = ''; }
+  } else {
+    const r = mode === 'full' ? full : toastRect(b);
+    setHudBounds(r);
+    const layout = { mode, panelBottom: panelBottom(b) };
+    const lk = JSON.stringify(layout);
+    if (lk !== lastLayoutKey) { lastLayoutKey = lk; hud.webContents.send('hud-layout', layout); }
+    if (hudMode === 'off') { setHudProtection(true); hud.showInactive(); hud.moveTop(); }
   }
-  if (bar !== hudBar) {
-    hudBar = bar;
-    // パネル窓もクリック透過は切り替えない（白い帯の原因）。トーストだけ出ている間も表示のみ
-    hud.webContents.send('hud-mode', { bar });
-  }
+  if (mode !== hudMode) { dbg('hud-mode', mode); hudMode = mode; }
 }
 
 // パネルを画面キャプチャから除外する設定は、パネルを出している間だけ有効にする。
@@ -386,8 +416,8 @@ ipcMain.on('resize-window', (_e, factor) => {
   if (!win || win.isDestroyed() || isLocked) return;
   if (drag) return;
   const b = win.getBounds();
-  const nw = Math.max(240, Math.min(920, Math.round(winSize.width * factor)));
-  const nh = Math.max(300, Math.min(1150, Math.round(nw * BUST_RATIO)));
+  const nw = Math.max(MIN_W, Math.min(MAX_W, Math.round(winSize.width * factor)));
+  const nh = Math.round(nw * BUST_RATIO);
   // 頭の位置（上端）を基準に左右中央でサイズ変更。自動で下まで伸ばす設定なら高さは fitHeight で決まる
   const nx = Math.round(b.x + (winSize.width - nw) * 0.5);
   const ny = autoFit ? b.y : Math.round(b.y + (winSize.height - nh));
@@ -395,13 +425,38 @@ ipcMain.on('resize-window', (_e, factor) => {
   saveConfig({ x: nx, y: ny, ...winSize });
 });
 ipcMain.on('app-quit', () => app.quit());
-ipcMain.on('avatar-hover', (_e, over) => { avatarHover = !!over; });
+ipcMain.on('avatar-hover', (_e, over) => { avatarHover = !!over; dbg('avatar-hover', over); });
 ipcMain.on('toast', (_e, msg) => toast(String(msg)));
 ipcMain.on('avatar-state', (_e, st) => {
   lastAvatarState = st;
   if (hud && !hud.isDestroyed()) hud.webContents.send('avatar-state', st);
 });
+// 操作レイヤーでの押下：キャラの上ならドラッグ開始、透明な余白ならレイヤーを消して後ろのアプリに譲る
+let hitSeq = 0;
+const hitWait = new Map();
+ipcMain.on('surface-down', (_e, p) => {
+  if (!win || win.isDestroyed() || !hud || hud.isDestroyed()) return;
+  const hb = hud.getBounds(), b = win.getBounds();
+  const id = ++hitSeq;
+  hitWait.set(id, true);
+  win.webContents.send('hit-test', { id, x: p.x + hb.x - b.x, y: p.y + hb.y - b.y });
+});
+ipcMain.on('hit-result', (_e, r) => {
+  if (!hitWait.delete(r.id)) return;
+  if (r.opaque) {
+    if (isLocked || !win || win.isDestroyed()) return;
+    const pt = screen.getCursorScreenPoint(), b = win.getBounds();
+    drag = { offX: pt.x - b.x, offY: pt.y - b.y, w: winSize.width, h: winSize.height };
+    dbg('drag-start(surface)', pt, b);
+  } else {
+    // 余白をクリックした：すぐにレイヤーを消す（もう一度クリックすれば後ろのアプリに届く）
+    hoverUntil = 0; avatarHover = false; missLock = true;
+    if (win && !win.isDestroyed()) win.webContents.send('hover-reset');
+    dbg('surface-miss');
+  }
+});
 ipcMain.on('hud-cmd', (_e, c) => {
+  dbg('hud-cmd', c);
   if (!c || typeof c.type !== 'string') return;
   if (c.type === 'lock') { setLockState(true); return; }
   if (c.type === 'quit') { app.quit(); return; }

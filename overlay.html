@@ -119,8 +119,8 @@ const cv = document.getElementById('cv'), g = cv.getContext('2d', { willReadFreq
 // 幅（w）と上端（top）で決めるカメラ。窓が縦に長くなっても頭の大きさは変わらず、体が下まで見える
 // （bust の w・top は main.js の FULL_RATIO と対応）
 const VIEWS = {
-  bust: { cx: 876, top: 260, w: 1089 },
-  full: { cx: 876, top: 0, w: 1851 }
+  bust: { cx: 876, top: 200, w: 1752 },  // 横幅＝キャラ全体（左右の髪・袖まで見切れない）
+  full: { cx: 876, top: 0, w: 1852 }
 };
 let viewMode = 'bust', isLocked = false;
 const view = { ...VIEWS.bust };
@@ -338,7 +338,9 @@ function loop(now) {
 
   const W = cv.width, H = cv.height;
   // 通常は幅に合わせる。横長の窓（ブラウザでの確認時など）では高さ側に合わせる
-  const s = Math.min(W / view.w, H / (view.w * 540 / 420));
+  let s = Math.min(W / view.w, H / (view.w * 540 / 676));
+  // 全体表示は足元まで窓の高さに収める
+  if (viewMode === 'full') s = Math.min(s, H / 2380);
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
   g.setTransform(s, 0, 0, s, W / 2 - view.cx * s, -view.top * s);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
@@ -660,6 +662,9 @@ if (api) {
     document.body.classList.toggle('locked', locked);
     if (locked) setHover(false);
   });
+  // 操作レイヤーでクリックされた位置がキャラの上か（ドラッグ開始の判定）
+  api.on('hover-reset', () => { lastHover = false; });
+  api.on('hit-test', q => api.send('hit-result', { id: q.id, opaque: hitTestOpaque(q.x, q.y) }));
   api.on('hud-cmd', c => {
     if (c.type === 'expr') setExpr(+c.value);
     else if (c.type === 'mic') toggleMic();

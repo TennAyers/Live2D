@@ -4,30 +4,29 @@
 <meta charset="utf-8">
 <title> </title>
 <style>
-/* 操作パネル専用の窓。setContentProtection で OBS などの画面キャプチャには映らない */
+/* 操作レイヤー専用の窓。表示中は画面キャプチャから除外され、OBS などの配信・録画には映らない。
+   ホバー中はアバター全体を覆い、キャラをそのままドラッグで移動・ホイールで拡大縮小できる */
 :root{
   --ice:#5EC8F2; --ink:#151d2b; --patch:#F2622E;
   font-family:"Yu Gothic UI","Meiryo",system-ui,sans-serif;
 }
 *{box-sizing:border-box;user-select:none}
 html,body{margin:0;width:100%;height:100%;background:transparent !important;overflow:hidden}
-body{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;padding:4px 4px 6px}
 
-.toast{
-  background:rgba(21,29,43,.9);color:#e8f1f8;border:1px solid rgba(94,200,242,.35);
-  border-radius:10px;padding:5px 12px;font-size:11px;font-weight:700;white-space:nowrap;
-  opacity:0;transform:translateY(4px);transition:opacity .18s,transform .18s;
-}
-.toast.show{opacity:1;transform:none}
+/* キャラの上をつかむための透明な面（完全な透明だとクリックが抜けることがあるので、ごくわずかに色を付ける） */
+.surface{position:fixed;inset:0;background:rgba(0,0,0,.004);cursor:grab}
+body.dragging .surface{cursor:grabbing}
+body.toast-only .surface, body.toast-only .panel{display:none}
 
 .panel{
+  position:fixed;left:50%;transform:translateX(-50%);
   display:flex;flex-direction:column;align-items:center;gap:6px;
-  opacity:0;transform:translateY(6px);transition:opacity .16s,transform .16s;pointer-events:none;
+  animation:pop .16s ease-out;
 }
-body.bar .panel{opacity:1;transform:none;pointer-events:auto}
+@keyframes pop{from{opacity:0;transform:translateX(-50%) translateY(6px)}}
 .bar{
   display:flex;align-items:center;gap:4px;padding:5px 7px;
-  background:rgba(21,29,43,.9);
+  background:rgba(21,29,43,.92);
   border:1px solid rgba(94,200,242,.28);border-radius:14px;
 }
 .btn{
@@ -42,26 +41,33 @@ body.bar .panel{opacity:1;transform:none;pointer-events:auto}
 .btn.warn{background:var(--patch);color:#fff}
 .btn.danger:hover{background:#e04848;color:#fff}
 .expr-btn{width:28px;height:28px;padding:0;font-size:12px}
-.btn.move{cursor:grab}
-.btn.move:active{cursor:grabbing;transform:none}
-.note{font-size:10px;color:#9fb3c6;background:rgba(21,29,43,.82);border-radius:6px;padding:1px 7px}
+.note{font-size:10px;color:#9fb3c6;background:rgba(21,29,43,.85);border-radius:6px;padding:1px 7px}
+
+.toast{
+  position:fixed;left:50%;transform:translateX(-50%);
+  background:rgba(21,29,43,.92);color:#e8f1f8;border:1px solid rgba(94,200,242,.35);
+  border-radius:10px;padding:5px 12px;font-size:11px;font-weight:700;white-space:nowrap;
+  opacity:0;transition:opacity .18s;pointer-events:none;
+}
+.toast.show{opacity:1}
+body.toast-only .toast{top:2px !important}
 </style>
 </head>
 <body>
+<div class="surface" id="surface"></div>
 <div class="toast" id="toast"></div>
-<div class="panel">
+<div class="panel" id="panel">
   <div class="bar" id="exprBar"></div>
   <div class="bar">
     <button class="btn" id="bMic" title="マイク口パク (Ctrl+Shift+M)">マイク</button>
     <button class="btn on" id="bFx" title="涙・汗・ハートなどの演出 ON/OFF">演出</button>
     <button class="btn" id="bView" title="アップ / 全体切替">全体</button>
-    <button class="btn move" id="bMove" title="ドラッグでアバターを移動（パネル上でホイールでも拡大縮小）">✥ 移動</button>
-    <button class="btn" id="bSmall" title="小さく">－</button>
-    <button class="btn" id="bBig" title="大きく">＋</button>
+    <button class="btn" id="bSmall" title="小さく（キャラの上でホイールでも可）">－</button>
+    <button class="btn" id="bBig" title="大きく（キャラの上でホイールでも可）">＋</button>
     <button class="btn" id="bLock" title="クリック透過ロック (Ctrl+Shift+L)">ロック</button>
     <button class="btn danger" id="bQuit" title="オーバーレイを終了">×</button>
   </div>
-  <div class="note">この操作パネルは配信・録画には映りません</div>
+  <div class="note">キャラをドラッグで移動 ・ この表示は配信に映りません</div>
 </div>
 <script>
 const api = window.overlayAPI;
@@ -82,26 +88,36 @@ const bMic = document.getElementById('bMic'), bFx = document.getElementById('bFx
 bMic.onclick = () => cmd('mic');
 bFx.onclick = () => cmd('fx');
 bView.onclick = () => cmd('view');
-// 移動：ボタンを押したままドラッグ（実際の移動はメインプロセスがカーソル位置から行う）
-const bMove = document.getElementById('bMove');
-bMove.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || !api) return;
-  bMove.setPointerCapture(e.pointerId);
-  api.send('drag-start');
-});
-const endDrag = () => api && api.send('drag-end');
-addEventListener('pointerup', endDrag);
-addEventListener('pointercancel', endDrag);
-bMove.addEventListener('lostpointercapture', endDrag);
-addEventListener('blur', endDrag);
+document.getElementById('bLock').onclick = () => cmd('lock');
+document.getElementById('bQuit').onclick = () => cmd('quit');
 document.getElementById('bSmall').onclick = () => api && api.send('resize-window', 0.9);
 document.getElementById('bBig').onclick = () => api && api.send('resize-window', 1.1);
+
+// キャラの上を押したらドラッグで移動（透明な余白なら、メイン側がレイヤーを消して後ろのアプリに譲る）
+const surface = document.getElementById('surface');
+let dragging = false;
+surface.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || !api) return;
+  surface.setPointerCapture(e.pointerId);
+  dragging = true;
+  document.body.classList.add('dragging');
+  api.send('surface-down', { x: e.clientX, y: e.clientY });
+});
+function endDrag() {
+  if (!dragging) return;
+  dragging = false;
+  document.body.classList.remove('dragging');
+  if (api) api.send('drag-end');
+}
+addEventListener('pointerup', endDrag);
+addEventListener('pointercancel', endDrag);
+surface.addEventListener('lostpointercapture', endDrag);
+addEventListener('blur', endDrag);
+
 addEventListener('wheel', e => {
   e.preventDefault();
   if (api) api.send('resize-window', e.deltaY < 0 ? 1.07 : 0.93);
 }, { passive: false });
-document.getElementById('bLock').onclick = () => cmd('lock');
-document.getElementById('bQuit').onclick = () => cmd('quit');
 
 function applyState(s) {
   if (!s) return;
@@ -113,7 +129,18 @@ function applyState(s) {
   bView.classList.toggle('on', s.view === 'full');
 }
 
+// 窓の中でのパネル位置（メインプロセスから）
+const panel = document.getElementById('panel');
 const toastEl = document.getElementById('toast');
+function applyLayout(l) {
+  document.body.classList.toggle('toast-only', l.mode === 'toast');
+  if (l.mode !== 'full') return;
+  const ph = panel.offsetHeight || 96;
+  const top = Math.max(4, l.panelBottom - ph);
+  panel.style.top = top + 'px';
+  toastEl.style.top = Math.max(2, top - 32) + 'px';
+}
+
 let toastTimer = null;
 function showToast(msg) {
   toastEl.textContent = msg;
@@ -125,7 +152,7 @@ function showToast(msg) {
 if (api) {
   api.on('avatar-state', applyState);
   api.on('toast', showToast);
-  api.on('hud-mode', m => document.body.classList.toggle('bar', !!m.bar));
+  api.on('hud-layout', applyLayout);
 }
 </script>
 </body>
