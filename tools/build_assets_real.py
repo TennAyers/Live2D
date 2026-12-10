@@ -1,7 +1,9 @@
 """実写版の元素材ZIPから、オーバーレイ用の軽量パーツを書き出す。
 
 使い方:
-    python tools/build_assets_real.py source/real/vtuber_layers_corrected_pack-v3.zip
+    python tools/build_assets_real.py source/real/vtuber_layers_corrected_pack-v4.zip source/real/vtuber_layers_corrected_pack-v3.zip
+
+  1つ目が最新の素材。2つ目（省略可）は、最新の素材にまだ入っていない口（い・う・え・お・笑顔）を補うための前の版
 
 出力: assets/real/*.webp と assets/real/parts.json
   - 各パーツは透明余白を切り落とし、元キャンバス（1752x2336）上の位置 x, y を parts.json に記録
@@ -18,12 +20,17 @@ import zipfile
 import numpy as np
 from PIL import Image
 
-SRC = sys.argv[1]
-if SRC.lower().endswith('.zip'):
-    _tmp = tempfile.mkdtemp(prefix='real_')
-    with zipfile.ZipFile(SRC) as z:
-        z.extractall(_tmp)
-    SRC = _tmp
+def open_src(path):
+    if path.lower().endswith('.zip'):
+        tmp = tempfile.mkdtemp(prefix='real_')
+        with zipfile.ZipFile(path) as z:
+            z.extractall(tmp)
+        return tmp
+    return path
+
+
+SRCS = [open_src(a) for a in sys.argv[1:]]
+SRC = SRCS[0]
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'assets', 'real')
 os.makedirs(OUT, exist_ok=True)
@@ -34,7 +41,12 @@ parts = {'canvas': list(CANVAS)}
 
 
 def p(*names):
-    return os.path.join(SRC, *names)
+    """最新の素材から探し、なければ前の版から探す"""
+    for src in SRCS:
+        path = os.path.join(src, *names)
+        if os.path.exists(path):
+            return path
+    raise FileNotFoundError(os.path.join(*names))
 
 
 def load(path):
@@ -139,13 +151,14 @@ for name, path in (('browNormal', p(B, 'Layer2D_eyebrows_normal.png')),
     save(name + 'R', r)
 
 # ---------- 口 ----------
-# 閉じ口・小さく開いた口は v3 の修正版（同じ楕円パッチ）。母音と笑顔は前回の素材（05_legacy）をそのまま使う
-LIP_BOX_OVERRIDE = {'mNeutral': (780, 1243, 272, 78), 'mSmall': (775, 1235, 285, 100),
+# 閉じ口・小さく開いた口・「あ」は修正版（同じ楕円パッチ）。い・う・え・お・笑顔は修正版が届くまで
+# v3 に入っていた前回の素材（05_legacy_mouth_vowels）を使う
+LIP_BOX_OVERRIDE = {'mNeutral': (780, 1243, 272, 78), 'mSmall': (775, 1235, 285, 100), 'mA': (778, 1228, 282, 137),
                     'mSmile': (775, 1235, 280, 105), 'mU': (810, 1225, 215, 135)}
 M, LG = '03_mouth_layers_corrected', '05_legacy_mouth_vowels'
 for key, path in (('mNeutral', p(M, 'mouth_closed_neutral.png')), ('mSmall', p(M, 'mouth_small_open.png')),
                   ('mSmile', p(LG, 'mouth_smile_prev.png')),
-                  ('mA', p(LG, 'mouth_open_a_prev.png')), ('mI', p(LG, 'mouth_open_i_prev.png')),
+                  ('mA', p(M, 'mouth_open_a.png')), ('mI', p(LG, 'mouth_open_i_prev.png')),
                   ('mU', p(LG, 'mouth_open_u_prev.png')), ('mE', p(LG, 'mouth_open_e_prev.png')),
                   ('mO', p(LG, 'mouth_open_o_prev.png'))):
     arr = match_skin(load(path))
