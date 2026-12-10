@@ -1,0 +1,12 @@
+{
+  "name": "live2d-vtuber-overlay",
+  "version": "1.0.0",
+  "description": "VTuber風 デスクトップ透過オーバーレイ（Live2D風アニメーション・視線追従・口パク対応）",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
