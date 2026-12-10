@@ -61,7 +61,7 @@ body.show-hud:not(.locked) .hud{
   <div class="bar" id="exprBar"></div>
   <div class="bar">
     <button class="btn" id="bMic" title="マイク口パク (Ctrl+Shift+M)">マイク</button>
-    <button class="btn on" id="bFx" title="涙・汗・ハートなどの演出 ON/OFF">演出</button>
+    <button class="btn on" id="bGlasses" title="メガネ ON/OFF">メガネ</button>
     <button class="btn" id="bView" title="アップ / 全体切替">全体</button>
     <button class="btn" id="bLock" title="クリック透過ロック (Ctrl+Shift+L)">ロック</button>
     <button class="btn danger" id="bQuit" title="オーバーレイを終了">×</button>
@@ -69,70 +69,67 @@ body.show-hud:not(.locked) .hud{
 </div>
 
 <script>
-// ---------- パーツ定義（assets/v2：1752x2336 の高画質レイヤー。tools/build_assets.py で生成） ----------
-const PART_DIR = 'assets/v2/';
+// ---------- パーツ定義（assets/real：実写版 1752x2336 レイヤー。tools/build_assets_real.py で生成） ----------
+const PART_DIR = 'assets/real/';
+const SIDES = ['L', 'R'];
 const IMG_KEYS = [
-  'hairBack', 'neck', 'outfit', 'head', 'bangs', 'sideL', 'sideR', 'earL', 'earR', 'browL', 'browR',
-  'eyeLSclera', 'eyeLIris', 'eyeLLash', 'eyeRSclera', 'eyeRIris', 'eyeRLash',
-  'mOrig', 'mClosedSmile', 'mOpenSmile', 'mTeethSmile', 'mRound', 'mA', 'mI', 'mU', 'mE', 'mO',
-  'fxTears', 'fxSweat', 'fxAnger', 'fxGloom', 'fxSparkle', 'fxHearts', 'fxBlush'
+  'hairBack', 'neck', 'head', 'outfit', 'bangs', 'sideL', 'sideR', 'glasses', 'blush',
+  'mNeutral', 'mSmile', 'mA', 'mI', 'mU', 'mE', 'mO'
 ];
+for (const s of SIDES) {
+  for (const k of ['eyeNormal', 'eyeHalf', 'eyeClosed', 'eyeSmile', 'eyeSclera', 'eyeIris', 'eyeHighlight', 'eyeLashUp', 'eyeLashLow',
+    'browNormal', 'browAngry', 'browTroubled']) IMG_KEYS.push(k + s);
+}
 
-const DEF = {
-  eyeL: 1, eyeR: 1, smileEye: 0, brow: 0, browAng: 0,
-  mouthOpen: 0, mouthForm: 0.25, blush: 0, headTilt: 0
-};
-// fx: 表情に合わせて自動で出す演出
+const DEF = { eyeL: 1, eyeR: 1, smileEye: 0, brow: 0, browAng: 0, blush: 0, headTilt: 0 };
+// mouth: 表情ごとの口の写真、brows: 眉の写真（normal / angry / troubled）
 const EXPR = [
-  { id: 'normal', label: '通', name: '通常', v: {}, fx: [] },
-  { id: 'smile', label: '笑', name: '笑顔', v: { smileEye: 1, mouthForm: 1, mouthOpen: .42, blush: .35, brow: .22 }, fx: ['sparkle'] },
-  { id: 'angry', label: '怒', name: '怒り', v: { eyeL: .78, eyeR: .78, brow: -.5, browAng: 1, mouthForm: -.85, mouthOpen: .18 }, fx: ['anger'] },
-  { id: 'sad', label: '悲', name: '悲しい', v: { eyeL: .72, eyeR: .72, brow: .45, browAng: -1, mouthForm: -1, headTilt: -.32 }, fx: ['tears', 'gloom'] },
-  { id: 'surprise', label: '驚', name: '驚き', v: { eyeL: 1.18, eyeR: 1.18, brow: 1, mouthOpen: .95, mouthForm: 0 }, fx: ['sweat'] },
-  { id: 'jito', label: 'ジ', name: 'ジト目', v: { eyeL: .42, eyeR: .42, brow: -.35, mouthForm: -.3 }, fx: ['sweat'] },
-  { id: 'wink', label: 'ウ', name: 'ウインク', v: { eyeL: 1, eyeR: 0, mouthForm: 1, mouthOpen: .28, headTilt: .35, blush: .25 }, fx: ['sparkle'] },
-  { id: 'shy', label: '照', name: '照れ', v: { eyeL: .82, eyeR: .82, smileEye: .4, blush: 1, brow: .32, browAng: -.55, mouthForm: .5, headTilt: .42 }, fx: ['hearts', 'blush'] }
+  { id: 'normal', label: '通', name: '通常', v: {}, mouth: 'mNeutral', brows: 'normal' },
+  { id: 'smile', label: '笑', name: '笑顔', v: { smileEye: 1, brow: .15, blush: .25 }, mouth: 'mSmile', brows: 'normal' },
+  { id: 'angry', label: '怒', name: '怒り', v: { eyeL: .85, eyeR: .85, brow: -.4 }, mouth: 'mNeutral', brows: 'angry' },
+  { id: 'sad', label: '悲', name: '悲しい', v: { eyeL: .55, eyeR: .55, brow: .2, headTilt: -.3 }, mouth: 'mNeutral', brows: 'troubled' },
+  { id: 'surprise', label: '驚', name: '驚き', v: { eyeL: 1.12, eyeR: 1.12, brow: 1 }, mouth: 'mO', brows: 'normal' },
+  { id: 'jito', label: 'ジ', name: 'ジト目', v: { eyeL: .5, eyeR: .5, brow: -.2 }, mouth: 'mNeutral', brows: 'normal' },
+  { id: 'wink', label: 'ウ', name: 'ウインク', v: { eyeL: 1, eyeR: 0, headTilt: .3, blush: .15 }, mouth: 'mSmile', brows: 'normal' },
+  { id: 'shy', label: '照', name: '照れ', v: { eyeL: .8, eyeR: .8, smileEye: .6, blush: 1, brow: .25, headTilt: .4 }, mouth: 'mNeutral', brows: 'troubled' }
 ];
 const target = { ...DEF }, cur = { ...DEF };
-const FX_NAMES = ['tears', 'sweat', 'anger', 'gloom', 'sparkle', 'hearts', 'blush'];
-const fxTarget = {}, fxCur = {};
-FX_NAMES.forEach(n => { fxTarget[n] = 0; fxCur[n] = 0; });
-let showFx = true;
+// 口・眉は写真の差し替えなので、切り替え時にクロスフェードする
+const fade = {
+  mouth: { key: 'mNeutral', prev: 'mNeutral', t: 1 },
+  brows: { key: 'normal', prev: 'normal', t: 1 }
+};
+function setFade(f, key) { if (f.key !== key) { f.prev = f.key; f.key = key; f.t = 0; } }
+let showGlasses = true;
 
 const loadImg = s => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = s; });
 
-let P = null; // { name: { img, x, y, w, h, ... } }
+let P = null;
 async function init() {
   const meta = await fetch(PART_DIR + 'parts.json').then(r => r.json());
   const imgs = await Promise.all(IMG_KEYS.map(k => loadImg(PART_DIR + k + '.webp')));
   P = {};
-  IMG_KEYS.forEach((k, i) => {
-    const base = k.replace(/(Sclera|Iris|Lash)$/, '');
-    P[k] = { img: imgs[i], ...(meta[k] || meta[base]) };
-  });
-  for (const side of ['eyeL', 'eyeR']) {
-    const m = meta[side];
-    const off = document.createElement('canvas'); off.width = m.w; off.height = m.h;
-    P[side] = { ...m, sclera: P[side + 'Sclera'].img, iris: P[side + 'Iris'].img, lash: P[side + 'Lash'].img, off, og: off.getContext('2d') };
+  IMG_KEYS.forEach((k, i) => { P[k] = { img: imgs[i], ...meta[k] }; });
+  // 虹彩を白目の形で切り抜くための作業用キャンバス（片目ずつ）
+  for (const s of SIDES) {
+    const sc = P['eyeSclera' + s];
+    const off = document.createElement('canvas'); off.width = sc.w; off.height = sc.h;
+    P['eyeOff' + s] = { c: off, g: off.getContext('2d') };
   }
   requestAnimationFrame(loop);
 }
 
 // ---------- オーバーレイ状態・描画 ----------
 const cv = document.getElementById('cv'), g = cv.getContext('2d', { willReadFrequently: true });
-// 元キャンバス（1752x2336）上のカメラ位置
 const VIEWS = {
-  bust: { cx: 876, cy: 960, h: 1400 },
-  full: { cx: 876, cy: 1190, h: 2380 }
+  bust: { cx: 921, cy: 1130, h: 1500 },
+  full: { cx: 921, cy: 1330, h: 2050 }
 };
 let viewMode = 'bust', isLocked = false;
 const view = { ...VIEWS.bust };
 const mouse = { x: 0, y: 0 }, look = { x: 0, y: 0 };
-let blinkT = 0, blinkV = 1, nextBlink = 2.2, micLevel = 0, micVowel = 'a';
-let earTwitchL = 0, earTwitchR = 0, nextEarTwitch = 3.0;
-const phys = {
-  hairB: { x: 0, v: 0 }, bangs: { x: 0, v: 0 }, sideL: { x: 0, v: 0 }, sideR: { x: 0, v: 0 }
-};
+let blinkT = 0, blinkV = 1, nextBlink = 2.2, micLevel = 0, micVowel = 'a', micSmooth = 0;
+const phys = { hairB: { x: 0, v: 0 }, bangs: { x: 0, v: 0 }, sideL: { x: 0, v: 0 }, sideR: { x: 0, v: 0 } };
 
 function stepSpring(s, targetVal, k, damp, dt) {
   s.v += ((targetVal - s.x) * k - s.v * damp) * dt;
@@ -147,9 +144,12 @@ function resize() {
 }
 addEventListener('resize', resize);
 
-function drawPart(p) { if (p) g.drawImage(p.img, p.x, p.y); }
+function drawPart(p, alpha = 1) {
+  if (!p || alpha <= 0.01) return;
+  if (alpha < 1) { g.save(); g.globalAlpha *= alpha; g.drawImage(p.img, p.x, p.y); g.restore(); }
+  else g.drawImage(p.img, p.x, p.y);
+}
 
-// 支点 (px, py) を中心に回転・斜め変形してパーツを描く
 function drawPivot(p, px, py, rot = 0, skewX = 0, dx = 0, dy = 0) {
   g.save();
   g.translate(px + dx, py + dy);
@@ -160,96 +160,80 @@ function drawPivot(p, px, py, rot = 0, skewX = 0, dx = 0, dy = 0) {
   g.restore();
 }
 
-// ---------- 目（白目・虹彩・まつ毛の3層） ----------
-function drawEye(e, open, smile, ix, iy, archClosed) {
-  const effOpen = Math.max(0, Math.min(1.2, open)) * (1 - smile * 0.45);
-  const lashCy = e.y + e.h * 0.62; // 閉じ目の線の高さ
-
-  // 閉じ目・笑い目：まつ毛の絵をつぶして使う（笑い目は ∩、まばたきは上下反転で ‿）
-  if (open < 0.15 || smile > 0.58) {
-    const arch = smile > 0.58 || archClosed;
-    g.save();
-    g.translate(e.x + e.w / 2, lashCy);
-    g.scale(1, arch ? 0.34 : -0.26);
-    g.drawImage(e.lash, -e.w / 2, -e.h * (arch ? 0.62 : 0.3));
-    g.restore();
-    return;
-  }
-
-  // 白目に虹彩を重ね、白目の形で切り抜く（虹彩がはみ出さない）
-  const o = e.og;
-  o.globalCompositeOperation = 'source-over';
-  o.clearRect(0, 0, e.w, e.h);
-  o.drawImage(e.sclera, 0, 0);
-  o.globalCompositeOperation = 'source-atop';
-  const irisScale = open > 1.08 ? 0.9 : 1; // 驚きのときは瞳を少し小さく
-  o.save();
-  o.translate(e.irisCx + ix, e.irisCy + iy);
-  o.scale(irisScale, irisScale);
-  o.drawImage(e.iris, -e.irisCx, -e.irisCy);
-  o.restore();
-  o.globalCompositeOperation = 'source-over';
-
-  // まぶた：開き具合に応じてまつ毛を下げ、その上側を隠す
-  const lidDrop = (1 - Math.min(1, effOpen)) * e.h * 0.5;
-  const stretch = effOpen > 1 ? 1 + (effOpen - 1) * 0.35 : 1;
-  g.save();
-  g.beginPath();
-  g.rect(e.x - 10, e.y + e.h * 0.2 + lidDrop, e.w + 20, e.h * 1.2);
-  g.clip();
-  g.translate(e.x + e.w / 2, e.y + e.h * 0.85);
-  g.scale(1, stretch);
-  g.drawImage(e.off, -e.w / 2, -e.h * 0.85);
-  g.restore();
-  g.drawImage(e.lash, e.x, e.y + lidDrop - (stretch - 1) * e.h * 0.4);
+// ---------- 目 ----------
+// 開いた目：目元の写真の上に、白目 → 虹彩（白目で切り抜き・視線で移動）→ ハイライト → まつ毛
+function drawOpenEye(s, ix, iy, wide) {
+  drawPart(P['eyeNormal' + s]);
+  const sc = P['eyeSclera' + s], ir = P['eyeIris' + s], o = P['eyeOff' + s];
+  const og = o.g;
+  og.globalCompositeOperation = 'source-over';
+  og.clearRect(0, 0, sc.w, sc.h);
+  og.drawImage(sc.img, 0, 0);
+  og.globalCompositeOperation = 'source-atop';
+  const icx = ir.x + ir.w / 2 - sc.x, icy = ir.y + ir.h / 2 - sc.y;
+  const is = wide ? 0.86 : 0.92; // 驚きのときは瞳を少し小さく
+  og.save();
+  og.translate(icx + ix, icy + iy); og.scale(is, is);
+  og.drawImage(ir.img, -ir.w / 2, -ir.h / 2);
+  og.restore();
+  og.globalCompositeOperation = 'source-over';
+  g.drawImage(o.c, sc.x, sc.y);
+  const hl = P['eyeHighlight' + s];
+  g.drawImage(hl.img, hl.x + ix * 0.6, hl.y + iy * 0.6);
+  drawPart(P['eyeLashLow' + s]);
+  drawPart(P['eyeLashUp' + s]);
 }
 
-function drawBrow(b, side) {
-  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-  g.save(); g.translate(cx, cy - cur.brow * 18); g.rotate(cur.browAng * 0.2 * side);
-  g.drawImage(b.img, -b.w / 2, -b.h / 2); g.restore();
+// open: 0（閉じ）〜1（開き）〜1.2（見開き）、smile: 笑い目の度合い
+function drawEye(s, open, smile, ix, iy) {
+  if (smile > 0.5) { drawPart(P['eyeSmile' + s]); return; }
+  if (open < 0.2) { drawPart(P['eyeClosed' + s]); return; }
+  if (open < 0.62) {
+    // 半目：閉じ目と半目の写真を開き具合でクロスフェード
+    const k = Math.min(1, (open - 0.2) / 0.25);
+    drawPart(P['eyeClosed' + s], 1 - k);
+    drawPart(P['eyeHalf' + s], k);
+    return;
+  }
+  if (open < 0.8) {
+    // 半目 → 開き目
+    const k = (open - 0.62) / 0.18;
+    drawPart(P['eyeHalf' + s]);
+    g.save(); g.globalAlpha = k; drawOpenEye(s, ix, iy, false); g.restore();
+    return;
+  }
+  if (open > 1.04) {
+    // 見開き：目元を少しだけ縦に伸ばす
+    const sc = P['eyeSclera' + s], cx = sc.x + sc.w / 2, cy = sc.y + sc.h / 2;
+    g.save(); g.translate(cx, cy); g.scale(1, 1 + (open - 1) * 0.6); g.translate(-cx, -cy);
+    drawOpenEye(s, ix, iy, true); g.restore();
+    return;
+  }
+  drawOpenEye(s, ix, iy, false);
+}
+
+const BROW_KEY = { normal: 'browNormal', angry: 'browAngry', troubled: 'browTroubled' };
+function drawBrows() {
+  const f = fade.brows;
+  g.save(); g.translate(0, -cur.brow * 14);
+  for (const s of SIDES) {
+    if (f.t < 1) drawPart(P[BROW_KEY[f.prev] + s], 1 - f.t);
+    drawPart(P[BROW_KEY[f.key] + s], f.t);
+  }
+  g.restore();
 }
 
 // ---------- 口 ----------
-function drawMouthImg(p, sx = 1, sy = 1, flipY = false) {
-  const cx = p.x + p.w / 2, cy = p.y + p.h * 0.35;
-  g.save(); g.translate(cx, cy); g.scale(sx, flipY ? -sy : sy);
-  g.drawImage(p.img, -p.w / 2, flipY ? -p.h * 0.65 : -p.h * 0.35);
-  g.restore();
-}
-
 function drawMouth() {
-  const f = cur.mouthForm;
-  // マイク口パク中は声から推定した母音の口
-  if (micLevel > 0.08) {
-    const m = { a: P.mA, i: P.mI, u: P.mU, e: P.mE, o: P.mO }[micVowel];
-    drawMouthImg(m, 1, 0.5 + micLevel * 0.55);
+  // マイク口パク中：閉じ口の上に、声から推定した母音の口を音量に応じて重ねる
+  if (micSmooth > 0.04) {
+    drawPart(P.mNeutral);
+    drawPart(P[{ a: 'mA', i: 'mI', u: 'mU', e: 'mE', o: 'mO' }[micVowel]], Math.min(1, micSmooth * 2.6));
     return;
   }
-  const open = cur.mouthOpen;
-  if (open < 0.08) {
-    if (f < -0.55) drawMouthImg(P.mClosedSmile, 0.95, 0.9, true);       // への字（悲しい）
-    else if (f < -0.05) drawMouthImg(P.mClosedSmile, 0.7, 0.5, true);   // 小さい不満顔（ジト目）
-    else if (f > 0.45) drawMouthImg(P.mClosedSmile);                     // 閉じた笑み（照れ）
-    else drawPart(P.mOrig);                                               // いつもの微笑み
-  } else if (f < -0.45) drawMouthImg(P.mTeethSmile, 0.85, 0.55 + open, true); // 歯を食いしばる（怒り）
-  else if (open > 0.72 && Math.abs(f) < 0.35) drawMouthImg(P.mO, 1, 0.8 + (open - 0.72));  // 驚き
-  else if (open < 0.36) drawMouthImg(f > 0.5 ? P.mE : P.mU, 1, 0.6 + open);
-  else drawMouthImg(f > 0.5 ? P.mOpenSmile : P.mA, 1, 0.7 + open * 0.3);
-}
-
-// ---------- 演出エフェクト ----------
-function drawFx(name, cx, cy, scale, extra) {
-  const a = fxCur[name];
-  if (a < 0.02) return;
-  const p = P['fx' + name[0].toUpperCase() + name.slice(1)];
-  g.save();
-  g.globalAlpha = a * (extra && extra.alpha != null ? extra.alpha : 1);
-  g.translate(cx, cy);
-  if (extra && extra.rot) g.rotate(extra.rot);
-  g.scale(scale, scale);
-  g.drawImage(p.img, -p.w / 2, -p.h / 2);
-  g.restore();
+  const f = fade.mouth;
+  if (f.t < 1) drawPart(P[f.prev], 1 - f.t);
+  drawPart(P[f.key], f.t);
 }
 
 let last = performance.now(), t = 0;
@@ -257,18 +241,14 @@ function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
   const lerpK = Math.min(1, dt * 10);
   for (const k in cur) cur[k] += (target[k] - cur[k]) * lerpK;
-  for (const n of FX_NAMES) fxCur[n] += ((showFx ? fxTarget[n] : 0) - fxCur[n]) * Math.min(1, dt * 6);
+  for (const k in fade) fade[k].t = Math.min(1, fade[k].t + dt * 6);
+  micSmooth += (micLevel - micSmooth) * Math.min(1, dt * 18);
   look.x += (mouse.x - look.x) * Math.min(1, dt * 6);
   look.y += (mouse.y - look.y) * Math.min(1, dt * 6);
 
   nextBlink -= dt;
-  if (nextBlink <= 0) { blinkT = 0.15; nextBlink = 2.2 + Math.random() * 3.4; }
-  blinkV = blinkT > 0 ? (blinkT -= dt, Math.abs(blinkT - 0.075) / 0.075) : 1;
-
-  nextEarTwitch -= dt;
-  if (nextEarTwitch <= 0) { if (Math.random() < 0.5) earTwitchL = 1; else earTwitchR = 1; nextEarTwitch = 2.8 + Math.random() * 4.5; }
-  earTwitchL = Math.max(0, earTwitchL - dt * 5.5);
-  earTwitchR = Math.max(0, earTwitchR - dt * 5.5);
+  if (nextBlink <= 0) { blinkT = 0.16; nextBlink = 2.4 + Math.random() * 3.6; }
+  blinkV = blinkT > 0 ? (blinkT -= dt, Math.abs(blinkT - 0.08) / 0.08) : 1;
 
   const vt = VIEWS[viewMode], camK = Math.min(1, dt * 7);
   view.cx += (vt.cx - view.cx) * camK; view.cy += (vt.cy - view.cy) * camK; view.h += (vt.h - view.h) * camK;
@@ -279,76 +259,58 @@ function loop(now) {
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
 
   const breath = Math.sin(t * 1.75);
-  const bodyAngle = look.x * 0.012 + cur.headTilt * 0.018;
-  const bodyX = look.x * 5, bodyY = breath * 4.5;
+  const bodyAngle = look.x * 0.008 + cur.headTilt * 0.012;
+  const bodyX = look.x * 4, bodyY = breath * 4;
 
-  // 頭は首の付け根（あご下）を支点に、体に対して相対的に動く
-  const HX = 876, HY = 1140;
-  const relHeadAngle = look.x * 0.045 + cur.headTilt * 0.13;
-  const relHeadX = look.x * 8, relHeadY = look.y * 6;
+  // 頭は首の付け根（あご下）を支点に動かす。実写なので動きは控えめ
+  const HX = 921, HY = 1420;
+  const relHeadAngle = look.x * 0.03 + cur.headTilt * 0.09;
+  const relHeadX = look.x * 7, relHeadY = look.y * 5;
   const headAngleTotal = bodyAngle + relHeadAngle;
 
-  const hairBSkew = stepSpring(phys.hairB, -headAngleTotal * 0.5 + Math.sin(t * 1.05 + 0.7) * 0.018, 28, 4.8, dt);
-  const bangsSkew = stepSpring(phys.bangs, -headAngleTotal * 0.25 + Math.sin(t * 1.35) * 0.014, 42, 6.2, dt);
-  const sideLRot = stepSpring(phys.sideL, -headAngleTotal * 0.35 + Math.sin(t * 1.2 + 0.4) * 0.02, 30, 5, dt);
-  const sideRRot = stepSpring(phys.sideR, -headAngleTotal * 0.35 + Math.sin(t * 1.15 + 1.3) * 0.02, 30, 5, dt);
+  const hairBSkew = stepSpring(phys.hairB, -headAngleTotal * 0.25 + Math.sin(t * 1.05) * 0.006, 30, 5.5, dt);
+  const bangsSkew = stepSpring(phys.bangs, -headAngleTotal * 0.15 + Math.sin(t * 1.3) * 0.005, 42, 6.5, dt);
+  const sideLRot = stepSpring(phys.sideL, -headAngleTotal * 0.2 + Math.sin(t * 1.2 + 0.4) * 0.008, 34, 6, dt);
+  const sideRRot = stepSpring(phys.sideR, -headAngleTotal * 0.2 + Math.sin(t * 1.15 + 1.3) * 0.008, 34, 6, dt);
 
   // 体座標系
   g.save();
-  g.translate(876, 2300); g.rotate(bodyAngle); g.scale(1 + breath * 0.002, 1 + breath * 0.0035);
-  g.translate(-876 + bodyX, -2300 + bodyY);
+  g.translate(921, 2300); g.rotate(bodyAngle); g.scale(1 + breath * 0.002, 1 + breath * 0.003);
+  g.translate(-921 + bodyX, -2300 + bodyY);
 
-  // 1) 後ろ髪（頭に追従しつつ遅れて揺れる）
+  // 後ろ髪（頭に追従）
   g.save();
-  g.translate(HX + relHeadX * 0.85, HY + relHeadY * 0.9); g.rotate(relHeadAngle * 0.8); g.translate(-HX, -HY);
-  g.translate(876, 450); g.transform(1, 0, hairBSkew, 1, -look.x * 6, 0); g.translate(-876, -450);
+  g.translate(HX + relHeadX * 0.9, HY + relHeadY * 0.9); g.rotate(relHeadAngle * 0.9); g.translate(-HX, -HY);
+  g.translate(921, 500); g.transform(1, 0, hairBSkew, 1, 0, 0); g.translate(-921, -500);
   drawPart(P.hairBack);
   g.restore();
 
-  // 2) 首・肩 → 服（マフラーの高い襟は頭の後ろ）
   drawPart(P.neck);
-  drawPart(P.outfit);
 
-  // 3) 頭グループ
+  // 頭グループ（顔パーツは頭に固定。写真の継ぎ目が出ないよう顔の中では動かさない）
   g.save();
   g.translate(HX + relHeadX, HY + relHeadY); g.rotate(relHeadAngle); g.translate(-HX, -HY);
   drawPart(P.head);
-
-  // 顔パーツは視線方向に少しずらして立体感を出す
-  g.save(); g.translate(look.x * 12, look.y * 8);
-  if (fxCur.blush > 0.02 || cur.blush > 0.02) {
-    g.save(); g.globalAlpha = Math.max(fxCur.blush, cur.blush * 0.8);
-    const b = P.fxBlush, sc = 0.92;
-    g.translate(876, 1000); g.scale(sc, sc); g.drawImage(b.img, -b.w / 2, -b.h / 2); g.restore();
-  }
-  const ix = look.x * 13, iy = look.y * 8;
-  const archClosed = cur.mouthForm > 0.5;
-  drawEye(P.eyeL, cur.eyeL * blinkV, cur.smileEye, ix, iy, archClosed);
-  drawEye(P.eyeR, cur.eyeR * blinkV, cur.smileEye, ix, iy, archClosed);
-  drawBrow(P.browL, 1);
-  drawBrow(P.browR, -1);
+  if (cur.blush > 0.02) drawPart(P.blush, cur.blush * 0.85);
+  const ix = look.x * 9, iy = look.y * 5;
+  drawEye('L', cur.eyeL * blinkV, cur.smileEye, ix, iy);
+  drawEye('R', cur.eyeR * blinkV, cur.smileEye, ix, iy);
+  drawBrows();
   drawMouth();
-  drawFx('tears', 876, 1110, 0.74, { alpha: 0.95 });
   g.restore();
 
-  // 前髪・横髪（それぞれ独立に揺れる）
-  drawPivot(P.sideL, 700, 430, sideLRot, 0, look.x * 6, look.y * 3);
-  drawPivot(P.sideR, 1060, 500, sideRRot, 0, look.x * 6, look.y * 3);
-  drawPivot(P.bangs, 876, 300, 0, bangsSkew, look.x * 7, look.y * 4);
+  // パーカー（フードの襟が首とあごの下に重なる）
+  drawPart(P.outfit);
 
-  // けもみみ
-  const exprEar = -Math.max(0, -cur.browAng) * 0.08 + Math.max(0, cur.brow) * 0.04;
-  const swayEar = Math.sin(t * 1.5) * 0.015;
-  drawPivot(P.earL, 640, 700, -exprEar - swayEar - Math.sin(earTwitchL * Math.PI) * 0.14, 0, -look.x * 4, -look.y * 3);
-  drawPivot(P.earR, 1112, 700, exprEar + swayEar + Math.sin(earTwitchR * Math.PI) * 0.14, 0, -look.x * 4, -look.y * 3);
+  // 前髪・横髪・メガネ（頭グループと同じ動き）
+  g.save();
+  g.translate(HX + relHeadX, HY + relHeadY); g.rotate(relHeadAngle); g.translate(-HX, -HY);
+  drawPivot(P.sideL, 700, 500, sideLRot);
+  drawPivot(P.sideR, 1200, 540, sideRRot);
+  drawPivot(P.bangs, 921, 440, 0, bangsSkew);
+  if (showGlasses) drawPart(P.glasses);
+  g.restore();
 
-  // 頭まわりの演出
-  drawFx('gloom', 876, 640, 0.85, { alpha: 0.6 });
-  drawFx('anger', 1150, 560, 0.42 + Math.max(0, Math.sin(t * 9)) * 0.05);
-  drawFx('sweat', 1165, 640 + Math.sin(t * 2.2) * 10, 0.42);
-  drawFx('sparkle', 1190, 470, 0.5 + Math.sin(t * 4) * 0.04, { alpha: 0.75 + Math.sin(t * 5) * 0.25 });
-  drawFx('hearts', 1200, 560 - ((t * 40) % 60), 0.5, { rot: Math.sin(t * 2) * 0.08 });
-  g.restore(); // 頭グループ終了
   g.restore(); // 体座標系終了
 
   requestAnimationFrame(loop);
@@ -378,7 +340,8 @@ EXPR.forEach((e, i) => {
 
 function setExpr(i) {
   Object.assign(target, DEF, EXPR[i].v);
-  FX_NAMES.forEach(n => { fxTarget[n] = EXPR[i].fx.includes(n) ? 1 : 0; });
+  setFade(fade.mouth, EXPR[i].mouth);
+  setFade(fade.brows, EXPR[i].brows);
   exprBtns.forEach((b, j) => b.classList.toggle('on', j === i));
 }
 
@@ -501,8 +464,8 @@ async function toggleMic() {
 }
 bMic.onclick = toggleMic;
 
-const bFx = document.getElementById('bFx');
-bFx.onclick = () => { showFx = !showFx; bFx.classList.toggle('on', showFx); showToast(showFx ? '演出 ON' : '演出 OFF'); };
+const bGlasses = document.getElementById('bGlasses');
+bGlasses.onclick = () => { showGlasses = !showGlasses; bGlasses.classList.toggle('on', showGlasses); showToast(showGlasses ? 'メガネ ON' : 'メガネ OFF'); };
 
 const bView = document.getElementById('bView');
 bView.onclick = () => {

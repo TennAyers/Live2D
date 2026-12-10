@@ -1,4 +1,6 @@
-# Live2D VTuber オーバーレイ
+# Live2D VTuber オーバーレイ（実写版：real-person ブランチ）
+
+> このブランチは実写の人物写真から作ったパーツで動くオーバーレイです。アニメキャラ版は `overlay` ブランチにあります。
 
 デスクトップ画面の最前面にキャラクターを透過オーバーレイ表示するアプリです。
 他のアプリ（ゲーム・ブラウザ・エディタなど）を操作していても視線と顔がマウスに追従し、マイクでの口パクやショートカットでの表情切替ができます。
@@ -27,15 +29,20 @@ Live2D_test/
 ├─ start-overlay.bat                     … オーバーレイの起動
 ├─ index.html / start.bat                … ブラウザ版の表情コントロール画面（旧キャラ素材を使用）
 ├─ assets/
-│  ├─ v2/   … オーバーレイ用の高画質パーツ（WebP）と位置情報 parts.json
+│  ├─ real/ … 実写版オーバーレイのパーツ（WebP）と位置情報 parts.json
+│  ├─ v2/   … アニメキャラ版のパーツ（このブランチでは未使用）
 │  └─ v1/   … 旧キャラ素材（index.html が使用）
-├─ tools/build_assets.py                 … 元素材から assets/v2 を生成するスクリプト
+├─ tools/build_assets_real.py            … 実写版の元素材ZIPから assets/real を生成
+├─ tools/build_assets.py                 … アニメキャラ版の元素材から assets/v2 を生成
 └─ source/  … 元素材置き場（ZIP など。容量が大きいので Git には入れない）
+   ├─ real/real_complete_41files-v2.zip
    └─ anime/vtuber_character_layers.zip
 ```
 
 ## パーツの作り直し
-元素材を差し替えたときは、次のコマンドで `assets/v2` を作り直します（Pillow と numpy が必要）。
+元素材を差し替えたときは、次のコマンドで `assets/real` を作り直します（Pillow と numpy が必要）。
 ```
-python tools/build_assets.py source/anime/vtuber_character_layers.zip
+python tools/build_assets_real.py source/real/real_complete_41files-v2.zip
 ```
+元素材の目のレイヤーは左右の目が離れすぎているため、スクリプト内の `EYE_DST`（参考写真での目の位置）と
+`EYE_SCALE` に合わせて片目ずつ配置し直しています。
