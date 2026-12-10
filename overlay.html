@@ -94,6 +94,10 @@ function resize() {
 }
 addEventListener('resize', resize);
 
+// 窓の中でのアバター本体の位置（main.js から）。窓は本体のうち画面内に入る部分だけなので、
+// 画面の端からはみ出しているときは本体が窓の外側（マイナス方向）から始まる
+let frame = null; // { ox, oy, vw, vh }（CSS px）
+
 function drawPart(p, alpha = 1) {
   if (!p || alpha <= 0.01) return;
   if (alpha < 1) { g.save(); g.globalAlpha *= alpha; g.drawImage(p.img, p.x, p.y); g.restore(); }
@@ -231,11 +235,16 @@ function loop(now) {
   view.w += (vt.w - view.w) * camK;
   view.h += (vt.h - view.h) * camK;
 
-  const W = cv.width, H = cv.height;
-  // 幅・高さの両方に収める（体の下端が見切れない）。余った高さは上側に回し、キャラは窓の下端に立たせる
-  const s = Math.min(W / view.w, H / view.h);
-  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
-  g.setTransform(s, 0, 0, s, W / 2 - view.cx * s, H - (view.top + view.h) * s);
+  const dpr = devicePixelRatio || 1;
+  const W = frame ? frame.vw * dpr : cv.width, H = frame ? frame.vh * dpr : cv.height;
+  const OX = frame ? frame.ox * dpr : 0, OY = frame ? frame.oy * dpr : 0;
+  // アプリでは本体（frame）の幅に合わせて上端から描く（「体の下まで表示」OFF なら下はバストアップで切れる）。
+  // ブラウザでの確認時や全体表示は、幅・高さの両方に収めてキャラを下端に立たせる（体の下端が見切れない）
+  const cover = frame && viewMode === 'bust';
+  const s = cover ? W / view.w : Math.min(W / view.w, H / view.h);
+  const ty = cover ? OY - view.top * s : OY + H - (view.top + view.h) * s;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height);
+  g.setTransform(s, 0, 0, s, OX + W / 2 - view.cx * s, ty);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
 
   const breath = Math.sin(t * 1.75);
@@ -354,19 +363,13 @@ function toggleVoiceExpr() {
   sendState();
 }
 
-// アバター窓は常にクリック透過（main.js 参照）。マウス移動だけ受け取り、キャラ本体に乗ったら操作パネルを出す
-let lastHover = false;
+// アバター窓は常にクリック透過（main.js 参照）。キャラに乗ったかはメインプロセスがカーソル位置で問い合わせる
 
 function hitTestOpaque(clientX, clientY) {
   const d = devicePixelRatio || 1;
   const px = Math.floor(clientX * d), py = Math.floor(clientY * d);
   if (px < 0 || py < 0 || px >= cv.width || py >= cv.height) return false;
   return g.getImageData(px, py, 1, 1).data[3] > 20;
-}
-function setHover(over) {
-  if (over === lastHover) return;
-  lastHover = over;
-  if (api) api.send('avatar-hover', over);
 }
 
 addEventListener('pointermove', e => {
@@ -375,9 +378,7 @@ addEventListener('pointermove', e => {
     mouse.x = (e.clientX / innerWidth) * 2 - 1;
     mouse.y = (e.clientY / innerHeight) * 2 - 1;
   }
-  setHover(!isLocked && hitTestOpaque(e.clientX, e.clientY));
 });
-addEventListener('pointerleave', () => setHover(false));
 
 addEventListener('keydown', e => {
   const n = +e.key;
@@ -650,10 +651,9 @@ if (api) {
   api.onLockChanged(locked => {
     isLocked = locked;
     document.body.classList.toggle('locked', locked);
-    if (locked) setHover(false);
   });
-  // 操作レイヤーでクリックされた位置がキャラの上か（ドラッグ開始の判定）
-  api.on('hover-reset', () => { lastHover = false; });
+  api.on('avatar-frame', f => { frame = f; });
+  // 指定位置がキャラの上か（ホバー判定・ドラッグ開始の判定。メインプロセスから問い合わせ）
   api.on('hit-test', q => api.send('hit-result', { id: q.id, opaque: hitTestOpaque(q.x, q.y) }));
   api.on('hud-cmd', c => {
     if (c.type === 'expr') setExpr(+c.value);

@@ -1,8 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // レンダラー（アバター窓・操作パネル窓）とメインプロセスの安全な通信ブリッジ
-const RECV = ['cursor-move', 'set-expr', 'lock-changed', 'toggle-mic', 'reset-view', 'hud-cmd', 'avatar-state', 'toast', 'hud-mode', 'hud-layout', 'hit-test', 'hover-reset'];
-const SEND = ['set-locked', 'set-ignore-mouse', 'drag-start', 'drag-end', 'resize-window', 'app-quit', 'avatar-hover', 'avatar-state', 'toast', 'hud-cmd', 'surface-down', 'hit-result'];
+const RECV = ['cursor-move', 'set-expr', 'lock-changed', 'toggle-mic', 'reset-view', 'hud-cmd', 'avatar-state', 'toast', 'hud-mode', 'hud-layout', 'hit-test', 'avatar-frame'];
+const SEND = ['set-locked', 'set-ignore-mouse', 'drag-start', 'drag-end', 'resize-window', 'app-quit', 'avatar-hover', 'avatar-state', 'toast', 'hud-cmd', 'surface-down', 'hit-result', 'hud-press', 'hud-stuck'];
 
 contextBridge.exposeInMainWorld('overlayAPI', {
   on: (ch, cb) => { if (RECV.includes(ch)) ipcRenderer.on(ch, (_e, v) => cb(v)); },
