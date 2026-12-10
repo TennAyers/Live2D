@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live2D テスト ー 表情コントロール</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ice:#5EC8F2; --teal:#2FC4B8; --ink:#1B2333; --snow:#F6F9FC;
+  --frost:#DCEBF5; --patch:#F2622E; --line:#C9D6E2;
+  font-family:"Zen Kaku Gothic New",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--snow);color:var(--ink)}
+.app{display:grid;grid-template-columns:1fr 380px;height:100vh}
+.stage{position:relative;overflow:hidden;
+  background:
+    repeating-linear-gradient(0deg,transparent 0 63px,#d5e2ec 63px 64px),
+    linear-gradient(180deg,#eaf5fc,#f6f9fc 70%);}
+.stage.chroma{background:#00b140}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+.stage .hint{position:absolute;left:20px;bottom:16px;font-size:13px;color:#6b7b8c}
+.stage.chroma .hint{display:none}
+.zoom{position:absolute;right:16px;bottom:14px;display:flex;gap:6px}
+.zoom button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
+
+aside{background:var(--ink);color:#e8f1f8;overflow-y:auto;padding:22px 22px 40px}
+h1{font-size:22px;font-weight:900;margin:0 0 2px;letter-spacing:.02em}
+.sub{font-size:13px;color:#8ea3b8;margin:0 0 22px}
+h2{font-size:14px;font-weight:700;margin:26px 0 10px;color:var(--ice)}
+.pads{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+aside{overflow-x:hidden}
+.pad{aspect-ratio:1;border:2px solid #2c3a50;background:#232f43;color:#e8f1f8;border-radius:14px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;font:inherit;font-size:12px;
+  transition:transform .12s,border-color .12s,background .12s}
+.pad svg{width:38px;height:38px}
+.pad:hover{border-color:#4a6585}
+.pad:active{transform:scale(.94)}
+.pad[aria-pressed=true]{background:var(--ice);border-color:var(--ice);color:var(--ink)}
+.pad kbd{font-size:10px;opacity:.6;font-family:inherit}
+.pad:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--patch);outline-offset:2px}
+
+.row{display:grid;grid-template-columns:92px 1fr 40px;align-items:center;gap:10px;margin:9px 0;font-size:13px}
+.row output{text-align:right;color:#8ea3b8;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--ice)}
+.toggles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tg{display:flex;align-items:center;gap:8px;background:#232f43;border-radius:10px;padding:9px 11px;font-size:13px;cursor:pointer}
+.tg input{accent-color:var(--ice)}
+.actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.btn{border:none;border-radius:10px;padding:10px 14px;font:inherit;font-size:13px;font-weight:700;cursor:pointer;background:#2c3a50;color:#e8f1f8}
+.btn.primary{background:var(--ice);color:var(--ink)}
+.btn.on{background:var(--patch);color:#fff}
+@media (max-width:860px){.app{grid-template-columns:1fr;grid-template-rows:60vh auto;height:auto}.stage{height:60vh}}
+@media (prefers-reduced-motion:reduce){.pad{transition:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="hint">マウスを動かすと視線と顔が追従します ・ 数字キー 1〜8 で表情切替</div>
+    <div class="zoom">
+      <button id="zBust">バストアップ</button>
+      <button id="zFull">全身</button>
+    </div>
+  </main>
+
+  <aside>
+    <h1>表情コントロール</h1>
+    <p class="sub">ボタンを押すと表情がなめらかに切り替わります</p>
+
+    <h2>表情</h2>
+    <div class="pads" id="pads"></div>
+
+    <h2>細かく調整</h2>
+    <div id="sliders"></div>
+
+    <h2>動き・パーツ</h2>
+    <div class="toggles">
+      <label class="tg"><input type="checkbox" id="tBlink" checked>自動まばたき</label>
+      <label class="tg"><input type="checkbox" id="tBreath" checked>呼吸</label>
+      <label class="tg"><input type="checkbox" id="tFollow" checked>マウス追従</label>
+      <label class="tg"><input type="checkbox" id="tSway" checked>髪・しっぽの揺れ</label>
+      <label class="tg"><input type="checkbox" id="tCoat" checked>コート</label>
+      <label class="tg"><input type="checkbox" id="tEars" checked>けもみみ</label>
+      <label class="tg"><input type="checkbox" id="tTail" checked>しっぽ</label>
+      <label class="tg"><input type="checkbox" id="tChroma">グリーンバック</label>
+    </div>
+    <div class="actions">
+      <button class="btn" id="bMic">マイクで口パク</button>
+      <button class="btn" id="bReset">表情をリセット</button>
+      <button class="btn primary" id="bShot">画像を保存</button>
+    </div>
+  </aside>
+</div>
+
+<script>
+// ---------- パーツ定義（各シートは 2000x1125、正面は左列 x0–500） ----------
+const SRC={body:'assets/body.webp',face:'assets/face.webp',hairF:'assets/hair_front.webp',hairB:'assets/hair_back.webp',
+  coat:'assets/coat.webp',outfit:'assets/outfit.webp',et:'assets/ears_tail.webp'};
+const COL={x:0,y:0,w:500,h:1125};
+
+// 表情パラメータ
+const PARAMS=[
+  ['eyeL','左目の開き',0,1.2,1],['eyeR','右目の開き',0,1.2,1],['smileEye','目の笑い',0,1,0],
+  ['brow','眉の上下',-1,1,0],['browAng','眉の角度',-1,1,0],['mouthOpen','口の開き',0,1,0],
+  ['mouthForm','口角',-1,1,0.2],['blush','頬の赤み',0,1,0],['headTilt','首かしげ',-1,1,0]];
+const EXPR=[
+  {id:'normal',name:'通常',v:{}},
+  {id:'smile',name:'笑顔',v:{smileEye:1,mouthForm:1,mouthOpen:.45,blush:.35,brow:.2}},
+  {id:'angry',name:'怒り',v:{eyeL:.75,eyeR:.75,brow:-.5,browAng:1,mouthForm:-.8,mouthOpen:.2}},
+  {id:'sad',name:'悲しい',v:{eyeL:.7,eyeR:.7,brow:.4,browAng:-1,mouthForm:-1,headTilt:-.3}},
+  {id:'surprise',name:'驚き',v:{eyeL:1.2,eyeR:1.2,brow:1,mouthOpen:1,mouthForm:0}},
+  {id:'jito',name:'ジト目',v:{eyeL:.4,eyeR:.4,brow:-.3,mouthForm:-.3}},
+  {id:'wink',name:'ウインク',v:{eyeL:1,eyeR:0,mouthForm:1,mouthOpen:.3,headTilt:.35,blush:.2}},
+  {id:'shy',name:'照れ',v:{eyeL:.8,eyeR:.8,smileEye:.4,blush:1,brow:.3,browAng:-.5,mouthForm:.5,headTilt:.4}}];
+const DEF=Object.fromEntries(PARAMS.map(p=>[p[0],p[4]]));
+const target={...DEF}, cur={...DEF};
+
+// ---------- 画像読み込み＆白背景の除去 ----------
+const load=s=>new Promise((r,j)=>{const i=new Image();i.onload=()=>r(i);i.onerror=j;i.src=s});
+function knockout(img,box,thr=236){
+  const c=document.createElement('canvas');c.width=box.w;c.height=box.h;
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(img,box.x,box.y,box.w,box.h,0,0,box.w,box.h);
+  const d=g.getImageData(0,0,box.w,box.h),p=d.data,W=box.w,H=box.h,seen=new Uint8Array(W*H),st=[];
+  const white=i=>p[i*4]>thr&&p[i*4+1]>thr&&p[i*4+2]>thr;
+  for(let x=0;x<W;x++){st.push(x,(H-1)*W+x)}for(let y=0;y<H;y++){st.push(y*W,y*W+W-1)}
+  while(st.length){const i=st.pop();if(seen[i]||!white(i))continue;seen[i]=1;p[i*4+3]=0;
+    const x=i%W;if(x>0)st.push(i-1);if(x<W-1)st.push(i+1);if(i>=W)st.push(i-W);if(i<W*(H-1))st.push(i+W);}
+  // 境界のフリンジを半透明に
+  for(let i=0;i<W*H;i++){if(seen[i])continue;const x=i%W;
+    if((x>0&&seen[i-1])||(x<W-1&&seen[i+1])||(i>=W&&seen[i-W])||(i<W*(H-1)&&seen[i+W])){
+      const l=(p[i*4]+p[i*4+1]+p[i*4+2])/3;p[i*4+3]=Math.min(255,Math.max(40,(255-l)*6));}}
+  g.putImageData(d,0,0);return c;
+}
+function cut(src,x,y,w,h,clear=true){
+  const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(src,x,y,w,h,0,0,w,h);
+  if(clear)src.getContext('2d').clearRect(x,y,w,h);return {c,x,y,w,h};
+}
+
+let P={},skin='#fbe3d6';
+async function init(){
+  const I={};for(const k in SRC)I[k]=await load(SRC[k]);
+  P.body=knockout(I.body,COL);
+  P.hairB=knockout(I.hairB,COL);P.hairF=knockout(I.hairF,{x:0,y:0,w:500,h:400});
+  P.coat=knockout(I.coat,COL);
+  { // コート内側の黒い裏地を抜いて、中の服を見せる（完成形に合わせる）
+    const cg=P.coat.getContext('2d'),d=cg.getImageData(176,255,132,450),p=d.data;
+    for(let i=0;i<p.length;i+=4){if(p[i]+p[i+1]+p[i+2]<260)p[i+3]=0}
+    cg.putImageData(d,176,255);cg.clearRect(178,640,128,100);}
+  P.outfit=knockout(I.outfit,{x:0,y:0,w:500,h:720});P.shoes=knockout(I.outfit,{x:0,y:900,w:500,h:225});
+  P.ears=knockout(I.et,{x:0,y:0,w:500,h:200});P.tail=knockout(I.et,{x:200,y:420,w:250,h:540});
+  const face=knockout(I.face,{x:0,y:0,w:500,h:260},242);
+  // 肌色を体シートから取得
+  const sp=P.body.getContext('2d').getImageData(250,170,1,1).data;skin=`rgb(${sp[0]},${sp[1]},${sp[2]})`;
+  // 顔パーツを分解
+  P.eyeL=cut(face,196,139,48,36);P.eyeR=cut(face,256,139,48,36);
+  P.browL=cut(face,196,120,48,19);P.browR=cut(face,256,120,48,19);
+  face.getContext('2d').clearRect(228,188,44,16); // 元の口を消す
+  P.face=face;
+  requestAnimationFrame(loop);
+}
+
+// ---------- 描画 ----------
+const cv=document.getElementById('cv'),g=cv.getContext('2d');
+let view={cx:250,cy:560,scale:1},viewT={cx:250,cy:560,scale:1};
+const VIEWS={full:{cx:250,cy:590,h:1220},bust:{cx:250,cy:250,h:560}};
+let viewMode='bust';
+const mouse={x:0,y:0},look={x:0,y:0};
+let blinkT=0,blinkV=1,nextBlink=2,micLevel=0;
+const opt=id=>document.getElementById(id).checked;
+
+function resize(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;cv.width=r.width*d;cv.height=r.height*d}
+addEventListener('resize',resize);
+cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();mouse.x=(e.clientX-r.left)/r.width*2-1;mouse.y=(e.clientY-r.top)/r.height*2-1});
+cv.addEventListener('pointerleave',()=>{mouse.x=0;mouse.y=0});
+
+function drawAt(img,x=0,y=0){if(img)g.drawImage(img.c||img,x,y)}
+function eye(e,open,smile,dx,dy){
+  const cx=e.x+e.w/2,cy=e.y+e.h/2+2;
+  if(open<.12||smile>.6){ // 閉じ目／笑い目
+    g.save();g.strokeStyle='#26324a';g.lineWidth=2.4;g.lineCap='round';g.beginPath();
+    const up=smile>.6?-7*smile:3;g.moveTo(cx-15,cy);g.quadraticCurveTo(cx,cy+up,cx+15,cy);g.stroke();g.restore();return;}
+  g.save();g.beginPath();g.rect(e.x-4,e.y-4,e.w+8,e.h+8);g.clip();
+  g.translate(cx+dx,cy+dy);g.scale(1,Math.min(open,1.2)*(1-smile*.4));g.drawImage(e.c,-e.w/2,-e.h/2-2);g.restore();
+}
+function brow(b,side){
+  const cx=b.x+b.w/2,cy=b.y+b.h/2;g.save();g.translate(cx,cy-cur.brow*5);
+  g.rotate(cur.browAng*.22*side);g.drawImage(b.c,-b.w/2,-b.h/2);g.restore();
+}
+function mouth(){
+  const open=Math.max(cur.mouthOpen,micLevel),f=cur.mouthForm,x=250,y=197;
+  g.save();g.lineCap='round';g.lineJoin='round';
+  if(open<.08){g.strokeStyle='#8a4a4a';g.lineWidth=1.8;g.beginPath();g.moveTo(x-7,y-f*2.5);g.quadraticCurveTo(x,y+f*4,x+7,y-f*2.5);g.stroke();}
+  else{const h=3+open*9,w=6+open*2;g.fillStyle='#a8484f';g.strokeStyle='#6b2e33';g.lineWidth=1.2;g.beginPath();
+    g.moveTo(x-w,y-f*2);g.quadraticCurveTo(x,y-2+f*1.5,x+w,y-f*2);g.quadraticCurveTo(x+w*.6,y+h,x,y+h);g.quadraticCurveTo(x-w*.6,y+h,x-w,y-f*2);
+    g.fill();g.stroke();g.fillStyle='#f08a96';g.beginPath();g.ellipse(x,y+h*.75,w*.5,h*.22,0,0,7);g.fill();}
+  g.restore();
+}
+function blush(){if(cur.blush<.02)return;g.save();g.globalAlpha=cur.blush*.55;
+  for(const x of [220,280]){const gr=g.createRadialGradient(x,180,1,x,180,14);gr.addColorStop(0,'#ff8fa3');gr.addColorStop(1,'rgba(255,143,163,0)');g.fillStyle=gr;g.fillRect(x-16,166,32,28)}
+  g.restore();}
+
+let last=performance.now(),t=0;
+function loop(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;t+=dt;
+  for(const k in cur)cur[k]+=(target[k]-cur[k])*Math.min(1,dt*9);
+  const f=opt('tFollow');look.x+=((f?mouse.x:0)-look.x)*dt*5;look.y+=((f?mouse.y:0)-look.y)*dt*5;
+  // まばたき
+  if(opt('tBlink')){nextBlink-=dt;if(nextBlink<0){blinkT=.16;nextBlink=2+Math.random()*3.5}}
+  if(blinkT>0){blinkT-=dt;blinkV=Math.abs(blinkT-.08)/.08}else blinkV=1;
+  const vt=VIEWS[viewMode];for(const k of['cx','cy'])view[k]+=(vt[k]-view[k])*dt*6;view.h=(view.h||vt.h)+(vt.h-(view.h||vt.h))*dt*6;
+
+  const W=cv.width,H=cv.height,s=H/view.h;
+  g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,W,H);
+  g.setTransform(s,0,0,s,W/2-view.cx*s,H/2-view.cy*s);
+
+  const br=opt('tBreath')?Math.sin(t*1.6):0, sw=opt('tSway')?1:0;
+  const headA=look.x*.06+cur.headTilt*.14, headX=look.x*5, headY=look.y*3+br*1.2;
+  const body=()=>{g.translate(250,700);g.scale(1,1+br*.004);g.translate(-250,-700)};
+
+  // 奥：後ろ髪・しっぽ
+  g.save();g.translate(250,230);g.rotate(headA*.6);g.translate(-250+headX*.6,-230+headY);
+  g.translate(250,120);g.transform(1,0,-headA*.5*sw+Math.sin(t*1.1)*.015*sw,1,0,0);g.translate(-250,-120);
+  drawAt(P.hairB);g.restore();
+  if(opt('tTail')){g.save();g.translate(250,560);g.rotate(Math.sin(t*1.7)*.12*sw);g.translate(-250,-560);drawAt(P.tail,200,420);g.restore();}
+
+  // 体
+  g.save();body();drawAt(P.body);drawAt(P.shoes,0,900);drawAt(P.outfit);if(opt('tCoat'))drawAt(P.coat);g.restore();
+
+  // 頭
+  g.save();g.translate(250,235);g.rotate(headA);g.translate(-250+headX,-235+headY);
+  g.save();g.beginPath();g.ellipse(250,140,62,82,0,0,7);g.fillStyle=skin;g.globalAlpha=0;g.fill();g.restore();
+  drawAt(P.face);blush();
+  const ex=look.x*3,ey=look.y*2;
+  eye(P.eyeL,cur.eyeL*blinkV,cur.smileEye,ex,ey);eye(P.eyeR,cur.eyeR*blinkV,cur.smileEye,ex,ey);
+  brow(P.browL,1);brow(P.browR,-1);mouth();
+  g.save();g.translate(250,40);g.transform(1,0,Math.sin(t*1.3)*.02*sw-headA*.2*sw,1,0,0);g.translate(-250,-40);drawAt(P.hairF);g.restore();
+  if(opt('tEars')){g.save();const ea=Math.sin(t*.9)>.97?.08:0;g.translate(250,90);g.rotate(ea);g.translate(-250,-90);drawAt(P.ears);g.restore();}
+  g.restore();
+  requestAnimationFrame(loop);
+}
+
+// ---------- UI ----------
+const ICON={
+ normal:'<circle cx="13" cy="16" r="2.4"/><circle cx="27" cy="16" r="2.4"/><path d="M15 27h10"/>',
+ smile:'<path d="M10 17q3-4 6 0M24 17q3-4 6 0M13 25q7 7 14 0"/>',
+ angry:'<path d="M9 11l8 4M31 11l-8 4"/><circle cx="14" cy="19" r="2"/><circle cx="26" cy="19" r="2"/><path d="M14 29q6-5 12 0"/>',
+ sad:'<path d="M10 13l7-3M30 13l-7-3"/><circle cx="14" cy="18" r="2"/><circle cx="26" cy="18" r="2"/><path d="M14 29q6-5 12 0"/>',
+ surprise:'<circle cx="13" cy="16" r="3.2"/><circle cx="27" cy="16" r="3.2"/><ellipse cx="20" cy="28" rx="3" ry="4"/>',
+ jito:'<path d="M9 16h8M23 16h8"/><path d="M11 18h4M25 18h4M15 28h10"/>',
+ wink:'<circle cx="13" cy="16" r="2.4"/><path d="M24 17q3-4 6 0M13 25q7 6 14 0"/>',
+ shy:'<path d="M10 16q3 2 6 0M24 16q3 2 6 0M15 26q5 3 10 0"/><path d="M8 21l3-2M10 23l3-2M27 21l3-2M29 23l3-2" stroke="#f2622e"/>'};
+const pads=document.getElementById('pads');
+EXPR.forEach((e,i)=>{const b=document.createElement('button');b.className='pad';b.setAttribute('aria-pressed',i===0);
+  b.innerHTML=`<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="20" cy="20" r="17" stroke-opacity=".35"/>${ICON[e.id]}</svg>${e.name}<kbd>${i+1}</kbd>`;
+  b.onclick=()=>setExpr(i);pads.appendChild(b)});
+const sl=document.getElementById('sliders'),inputs={};
+PARAMS.forEach(([k,n,mi,ma,d])=>{const r=document.createElement('label');r.className='row';
+  r.innerHTML=`<span>${n}</span><input type="range" min="${mi}" max="${ma}" step="0.01" value="${d}"><output>${d.toFixed(2)}</output>`;
+  const inp=r.querySelector('input'),o=r.querySelector('output');
+  inp.oninput=()=>{target[k]=+inp.value;o.textContent=(+inp.value).toFixed(2);markPad(-1)};inputs[k]={inp,o};sl.appendChild(r)});
+function markPad(i){[...pads.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i))}
+function setExpr(i){Object.assign(target,DEF,EXPR[i].v);for(const k in inputs){inputs[k].inp.value=target[k];inputs[k].o.textContent=target[k].toFixed(2)}markPad(i)}
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'&&e.target.type==='range')return;const n=+e.key;if(n>=1&&n<=EXPR.length)setExpr(n-1)});
+document.getElementById('bReset').onclick=()=>setExpr(0);
+document.getElementById('zBust').onclick=()=>viewMode='bust';
+document.getElementById('zFull').onclick=()=>viewMode='full';
+document.getElementById('tChroma').onchange=e=>document.getElementById('stage').classList.toggle('chroma',e.target.checked);
+document.getElementById('bShot').onclick=()=>{const a=document.createElement('a');a.download='live2d_test.png';a.href=cv.toDataURL('image/png');a.click()};
+document.getElementById('bMic').onclick=async e=>{
+  const b=e.currentTarget;if(b.classList.contains('on')){location.reload();return}
+  try{const s=await navigator.mediaDevices.getUserMedia({audio:true}),ac=new AudioContext(),an=ac.createAnalyser();
+    ac.createMediaStreamSource(s).connect(an);const buf=new Uint8Array(an.fftSize);b.classList.add('on');b.textContent='口パク中（押すと停止）';
+    (function tick(){an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));micLevel=Math.min(1,Math.max(0,(m-6)/40));requestAnimationFrame(tick)})();
+  }catch(err){b.textContent='マイクが使えません';}
+};
+resize();
+init().catch(e=>{document.querySelector('.hint').textContent='画像を読み込めませんでした。start.bat から開いてください（'+e+'）'});
+</script>
+</body>
+</html>
