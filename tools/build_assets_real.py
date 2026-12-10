@@ -57,6 +57,35 @@ def save(name, arr, pad=2):
     parts[name] = {'x': int(l), 'y': int(t), 'w': int(r - l), 'h': int(b - t)}
 
 
+HEAD_BASE = None  # 色合わせの基準にする頭部ベース（後で読み込む）
+
+
+def match_skin(arr):
+    """顔パーツの写真（肌つきのパッチ）の肌色を頭部ベースに合わせ、継ぎ目の色ムラを減らす"""
+    a = arr[..., 3].astype(int)
+    ring = (a > 40) & (a < 200) & (HEAD_BASE[..., 3] > 200)  # ぼかした縁の肌部分
+    if ring.sum() < 50:
+        return arr
+    src = arr[ring][:, :3].astype(float).mean(0)
+    dst = HEAD_BASE[ring][:, :3].astype(float).mean(0)
+    gain = np.clip(dst / np.maximum(src, 1), 0.85, 1.15)
+    out = arr.copy()
+    out[..., :3] = np.clip(arr[..., :3] * gain, 0, 255).astype(np.uint8)
+    return out
+
+
+def feature_box(arr):
+    """パッチの中で肌色から大きく外れる部分（唇・口の中・目）の範囲を返す"""
+    a = arr[..., 3].astype(int)
+    rgb = arr[..., :3].astype(float)
+    ring = (a > 40) & (a < 200)
+    skin = np.median(rgb[ring], axis=0) if ring.sum() > 20 else np.median(rgb[a > 200], axis=0)
+    dist = np.sqrt(((rgb - skin) ** 2).sum(-1))
+    m = (a > 200) & (dist > 32)
+    ys, xs = np.where(m)
+    return {'fx': int(xs.min()), 'fy': int(ys.min()), 'fw': int(xs.max() - xs.min() + 1), 'fh': int(ys.max() - ys.min() + 1)}
+
+
 def split_lr(arr, split_x=SPLIT_X):
     left, right = arr.copy(), arr.copy()
     left[:, split_x:, 3] = 0
@@ -86,16 +115,22 @@ def relocate(arr, side):
 def eye_layer(name, path):
     arr = load(path)
     left, right = split_lr(arr, split_x=876)  # 元素材の左右の目の間（目の再配置前の位置で分割）
-    save(name + 'L', relocate(left, 'L'))
-    save(name + 'R', relocate(right, 'R'))
+    save(name + 'L', match_skin(relocate(left, 'L')))
+    save(name + 'R', match_skin(relocate(right, 'R')))
 
 
 # ---------- 体・頭・髪 ----------
 save('hairBack', load(p('01_base_layers', 'Layer1_back_hair.png')))
 save('neck', load(p('01_base_layers', 'Layer2A_neck_shoulders.png')))
-save('head', load(p('01_base_layers', 'Layer2B_head_base_blank.png')))
+HEAD_BASE = load(p('01_base_layers', 'Layer2B_head_base_blank.png'))
+save('head', HEAD_BASE)
 save('outfit', load(p('01_base_layers', 'Layer4_outfit_hoodie_full.png')))
-save('bangs', load(p('01_base_layers', 'Layer5A_hair_bangs_crown.png')))
+# 前髪：毛先の切り抜きが硬く貼り付けたように見えるので、縁を少しぼかして顔になじませる
+from PIL import ImageFilter
+bangs = load(p('01_base_layers', 'Layer5A_hair_bangs_crown.png'))
+soft = np.array(Image.fromarray(bangs[..., 3]).filter(ImageFilter.GaussianBlur(2.2)))
+bangs[..., 3] = np.minimum(bangs[..., 3], soft)
+save('bangs', bangs)
 save('sideL', load(p('01_base_layers', 'Layer5B_hair_side_left.png')))
 save('sideR', load(p('01_base_layers', 'Layer5C_hair_side_right.png')))
 save('blush', load(p('05_expression_extras', 'blush_cheeks.png')))
@@ -126,10 +161,17 @@ for name, path in (('browNormal', p('01_base_layers', 'Layer2D_eyebrows_normal.p
     save(name + 'R', r)
 
 # ---------- 口 ----------
+LIP_BOX_OVERRIDE = {'mSmile': (775, 1235, 280, 105), 'mU': (810, 1225, 215, 135)}
 for key, f in (('mNeutral', 'mouth_closed_neutral.png'), ('mSmile', 'mouth_smile.png'),
                ('mA', 'mouth_open_a.png'), ('mI', 'mouth_open_i.png'), ('mU', 'mouth_open_u.png'),
                ('mE', 'mouth_open_e.png'), ('mO', 'mouth_open_o.png')):
-    save(key, load(p('04_mouth_layers', f)))
+    arr = match_skin(load(p('04_mouth_layers', f)))
+    box = feature_box(arr)
+    if key in LIP_BOX_OVERRIDE:  # 口の周りの影まで拾ってしまうものは手で唇の範囲を指定
+        fx, fy, fw, fh = LIP_BOX_OVERRIDE[key]
+        box = {'fx': fx, 'fy': fy, 'fw': fw, 'fh': fh}
+    save(key, arr)
+    parts[key].update(box)  # 口の形をなめらかに補間するための唇・口の範囲
 
 with open(os.path.join(OUT, 'parts.json'), 'w', encoding='utf-8') as f:
     json.dump(parts, f, indent=1, ensure_ascii=False)

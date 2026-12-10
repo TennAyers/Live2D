@@ -161,79 +161,93 @@ function drawPivot(p, px, py, rot = 0, skewX = 0, dx = 0, dy = 0) {
 }
 
 // ---------- 目 ----------
-// 開いた目：目元の写真の上に、白目 → 虹彩（白目で切り抜き・視線で移動）→ ハイライト → まつ毛
-function drawOpenEye(s, ix, iy, wide) {
-  drawPart(P['eyeNormal' + s]);
-  const sc = P['eyeSclera' + s], ir = P['eyeIris' + s], o = P['eyeOff' + s];
-  const og = o.g;
-  og.globalCompositeOperation = 'source-over';
-  og.clearRect(0, 0, sc.w, sc.h);
-  og.drawImage(sc.img, 0, 0);
-  og.globalCompositeOperation = 'source-atop';
-  const icx = ir.x + ir.w / 2 - sc.x, icy = ir.y + ir.h / 2 - sc.y;
-  const is = wide ? 0.86 : 0.92; // 驚きのときは瞳を少し小さく
-  og.save();
-  og.translate(icx + ix, icy + iy); og.scale(is, is);
-  og.drawImage(ir.img, -ir.w / 2, -ir.h / 2);
-  og.restore();
-  og.globalCompositeOperation = 'source-over';
-  g.drawImage(o.c, sc.x, sc.y);
-  const hl = P['eyeHighlight' + s];
-  g.drawImage(hl.img, hl.x + ix * 0.6, hl.y + iy * 0.6);
-  drawPart(P['eyeLashLow' + s]);
-  drawPart(P['eyeLashUp' + s]);
+// 写真の目元をそのまま使う（虹彩だけ別に動かすと人形のような目つきになり不気味なため）
+// 状態の切り替えは「新しい写真を下に不透明で描き、古い写真を上で薄くしていく」ことで、透けて二重に見えないようにする
+function eyeKey(open, smile) {
+  if (smile > 0.5) return 'eyeSmile';
+  if (open < 0.22) return 'eyeClosed';
+  if (open < 0.7) return 'eyeHalf';
+  return 'eyeNormal';
 }
+const eyeState = { L: { key: 'eyeNormal', prev: 'eyeNormal', t: 1 }, R: { key: 'eyeNormal', prev: 'eyeNormal', t: 1 } };
 
-// open: 0（閉じ）〜1（開き）〜1.2（見開き）、smile: 笑い目の度合い
-function drawEye(s, open, smile, ix, iy) {
-  if (smile > 0.5) { drawPart(P['eyeSmile' + s]); return; }
-  if (open < 0.2) { drawPart(P['eyeClosed' + s]); return; }
-  if (open < 0.62) {
-    // 半目：閉じ目と半目の写真を開き具合でクロスフェード
-    const k = Math.min(1, (open - 0.2) / 0.25);
-    drawPart(P['eyeClosed' + s], 1 - k);
-    drawPart(P['eyeHalf' + s], k);
-    return;
-  }
-  if (open < 0.8) {
-    // 半目 → 開き目
-    const k = (open - 0.62) / 0.18;
-    drawPart(P['eyeHalf' + s]);
-    g.save(); g.globalAlpha = k; drawOpenEye(s, ix, iy, false); g.restore();
-    return;
-  }
-  if (open > 1.04) {
-    // 見開き：目元を少しだけ縦に伸ばす
-    const sc = P['eyeSclera' + s], cx = sc.x + sc.w / 2, cy = sc.y + sc.h / 2;
-    g.save(); g.translate(cx, cy); g.scale(1, 1 + (open - 1) * 0.6); g.translate(-cx, -cy);
-    drawOpenEye(s, ix, iy, true); g.restore();
-    return;
-  }
-  drawOpenEye(s, ix, iy, false);
+function drawEye(s, open, smile, dt) {
+  const st = eyeState[s];
+  const k = eyeKey(open, smile);
+  if (k !== st.key) { st.prev = st.key; st.key = k; st.t = 0; }
+  // まばたきは速く、表情の変化はゆっくり
+  const speed = (st.key === 'eyeClosed' || st.prev === 'eyeClosed') && smile < 0.5 ? 22 : 8;
+  st.t = Math.min(1, st.t + dt * speed);
+  const e = ease(st.t);
+  const cur = P[st.key + s];
+  // 見開き（驚き）は目元を少しだけ縦に伸ばす
+  const wide = st.key === 'eyeNormal' && open > 1.03 ? 1 + (open - 1) * 0.5 : 1;
+  g.save();
+  if (wide !== 1) { const cx = cur.x + cur.w / 2, cy = cur.y + cur.h / 2; g.translate(cx, cy); g.scale(1, wide); g.translate(-cx, -cy); }
+  drawPart(cur);
+  if (e < 1) drawPart(P[st.prev + s], 1 - e);
+  g.restore();
 }
 
 const BROW_KEY = { normal: 'browNormal', angry: 'browAngry', troubled: 'browTroubled' };
 function drawBrows() {
-  const f = fade.brows;
-  g.save(); g.translate(0, -cur.brow * 14);
+  const f = fade.brows, e = ease(f.t);
+  g.save(); g.translate(0, -cur.brow * 12);
   for (const s of SIDES) {
-    if (f.t < 1) drawPart(P[BROW_KEY[f.prev] + s], 1 - f.t);
-    drawPart(P[BROW_KEY[f.key] + s], f.t);
+    if (e < 1) drawPart(P[BROW_KEY[f.prev] + s], 1 - e);
+    drawPart(P[BROW_KEY[f.key] + s], e);
   }
   g.restore();
 }
 
 // ---------- 口 ----------
-function drawMouth() {
-  // マイク口パク中：閉じ口の上に、声から推定した母音の口を音量に応じて重ねる
-  if (micSmooth > 0.04) {
-    drawPart(P.mNeutral);
-    drawPart(P[{ a: 'mA', i: 'mI', u: 'mU', e: 'mE', o: 'mO' }[micVowel]], Math.min(1, micSmooth * 2.6));
-    return;
+// 口の写真を切り替えるとき、唇の範囲（fx, fy, fw, fh）を前の形から次の形へ連続的に変形させながら入れ替える
+// （簡易モーフィング）。単純な重ね合わせより二重に見えにくく、口がなめらかに動いて見える
+const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+const mouthAnim = { from: 'mNeutral', to: 'mNeutral', t: 1, open: 1, holdUntil: 0 };
+const MOUTH_MORPH_SEC = 0.13;
+
+function setMouth(key, now) {
+  const m = mouthAnim;
+  if (key === m.to || now < m.holdUntil) return;
+  // 途中で切り替わったときは、今見えている方を起点にする
+  m.from = m.t < 0.5 ? m.from : m.to;
+  m.to = key; m.t = 0;
+  m.holdUntil = now + 70; // 小刻みに切り替わりすぎないよう最短 70ms は保持
+}
+
+function lipBox(p) { return { x: p.fx, y: p.fy, w: p.fw, h: p.fh }; }
+function lerpBox(a, b, k) {
+  return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, w: a.w + (b.w - a.w) * k, h: a.h + (b.h - a.h) * k };
+}
+// 写真 p を、その唇の範囲が box に重なるように変形して描く
+function drawMouthTo(p, box, alpha) {
+  if (alpha <= 0.01) return;
+  const src = lipBox(p);
+  const sx = box.w / src.w, sy = box.h / src.h;
+  g.save();
+  g.globalAlpha *= alpha;
+  g.translate(box.x + box.w / 2, box.y + box.h / 2);
+  g.scale(sx, sy);
+  g.translate(-(src.x + src.w / 2), -(src.y + src.h / 2));
+  g.drawImage(p.img, p.x, p.y);
+  g.restore();
+}
+
+function drawMouth(dt) {
+  const m = mouthAnim;
+  m.t = Math.min(1, m.t + dt / MOUTH_MORPH_SEC);
+  const k = ease(m.t);
+  const a = P[m.from], b = P[m.to];
+  const box = lerpBox(lipBox(a), lipBox(b), k);
+  // 口パク中は声の大きさで開き具合を少し変える（閉じ口には適用しない）
+  if (m.to !== 'mNeutral' && micSmooth > 0.04) {
+    const open = 0.82 + Math.min(1, micSmooth * 1.6) * 0.22;
+    const cy = box.y + box.h * 0.35;
+    box.h *= open; box.y = cy - box.h * 0.35;
   }
-  const f = fade.mouth;
-  if (f.t < 1) drawPart(P[f.prev], 1 - f.t);
-  drawPart(P[f.key], f.t);
+  drawMouthTo(b, box, 1);
+  drawMouthTo(a, box, 1 - k);
 }
 
 let last = performance.now(), t = 0;
@@ -264,14 +278,12 @@ function loop(now) {
 
   // 頭は首の付け根（あご下）を支点に動かす。実写なので動きは控えめ
   const HX = 921, HY = 1420;
-  const relHeadAngle = look.x * 0.03 + cur.headTilt * 0.09;
-  const relHeadX = look.x * 7, relHeadY = look.y * 5;
+  const relHeadAngle = look.x * 0.018 + cur.headTilt * 0.07;
+  const relHeadX = look.x * 5, relHeadY = look.y * 3;
   const headAngleTotal = bodyAngle + relHeadAngle;
 
   const hairBSkew = stepSpring(phys.hairB, -headAngleTotal * 0.25 + Math.sin(t * 1.05) * 0.006, 30, 5.5, dt);
   const bangsSkew = stepSpring(phys.bangs, -headAngleTotal * 0.15 + Math.sin(t * 1.3) * 0.005, 42, 6.5, dt);
-  const sideLRot = stepSpring(phys.sideL, -headAngleTotal * 0.2 + Math.sin(t * 1.2 + 0.4) * 0.008, 34, 6, dt);
-  const sideRRot = stepSpring(phys.sideR, -headAngleTotal * 0.2 + Math.sin(t * 1.15 + 1.3) * 0.008, 34, 6, dt);
 
   // 体座標系
   g.save();
@@ -292,11 +304,13 @@ function loop(now) {
   g.translate(HX + relHeadX, HY + relHeadY); g.rotate(relHeadAngle); g.translate(-HX, -HY);
   drawPart(P.head);
   if (cur.blush > 0.02) drawPart(P.blush, cur.blush * 0.85);
-  const ix = look.x * 9, iy = look.y * 5;
-  drawEye('L', cur.eyeL * blinkV, cur.smileEye, ix, iy);
-  drawEye('R', cur.eyeR * blinkV, cur.smileEye, ix, iy);
+  drawEye('L', cur.eyeL * blinkV, cur.smileEye, dt);
+  drawEye('R', cur.eyeR * blinkV, cur.smileEye, dt);
   drawBrows();
-  drawMouth();
+  // 口：マイクで声が出ているときは推定した母音、それ以外は表情の口
+  const vowelKey = { a: 'mA', i: 'mI', u: 'mU', e: 'mE', o: 'mO' }[micVowel];
+  setMouth(micSmooth > 0.06 ? vowelKey : fade.mouth.key, now);
+  drawMouth(dt);
   g.restore();
 
   // パーカー（フードの襟が首とあごの下に重なる）
@@ -305,8 +319,7 @@ function loop(now) {
   // 前髪・横髪・メガネ（頭グループと同じ動き）
   g.save();
   g.translate(HX + relHeadX, HY + relHeadY); g.rotate(relHeadAngle); g.translate(-HX, -HY);
-  drawPivot(P.sideL, 700, 500, sideLRot);
-  drawPivot(P.sideR, 1200, 540, sideRRot);
+  // 横髪レイヤー（5B/5C）は参考写真にない長い毛束で顔のバランスが崩れるため使わない
   drawPivot(P.bangs, 921, 440, 0, bangsSkew);
   if (showGlasses) drawPart(P.glasses);
   g.restore();
