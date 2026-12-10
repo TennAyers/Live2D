@@ -19,3 +19,23 @@
 - `Ctrl + Shift + H`: オーバーレイの表示 / 非表示
 
 ※タスクトレイのアイコンを右クリックすると、ロック解除・位置リセット・終了などがいつでも行えます。
+
+## フォルダ構成
+```
+Live2D_test/
+├─ main.js / preload.js / overlay.html   … デスクトップオーバーレイ本体（Electron）
+├─ start-overlay.bat                     … オーバーレイの起動
+├─ index.html / start.bat                … ブラウザ版の表情コントロール画面（旧キャラ素材を使用）
+├─ assets/
+│  ├─ v2/   … オーバーレイ用の高画質パーツ（WebP）と位置情報 parts.json
+│  └─ v1/   … 旧キャラ素材（index.html が使用）
+├─ tools/build_assets.py                 … 元素材から assets/v2 を生成するスクリプト
+└─ source/  … 元素材置き場（ZIP など。容量が大きいので Git には入れない）
+   └─ anime/vtuber_character_layers.zip
+```
+
+## パーツの作り直し
+元素材を差し替えたときは、次のコマンドで `assets/v2` を作り直します（Pillow と numpy が必要）。
+```
+python tools/build_assets.py source/anime/vtuber_character_layers.zip
+```

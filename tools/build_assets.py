@@ -1,7 +1,8 @@
 """vtuber_character_layers.zip を展開したフォルダから、オーバーレイ用の軽量パーツを書き出す。
 
 使い方:
-    python tools/build_assets.py <展開したフォルダ>
+    python tools/build_assets.py source/anime/vtuber_character_layers.zip
+    python tools/build_assets.py <展開したフォルダ>      # 展開済みでも可
 
 出力: assets/v2/*.webp と assets/v2/parts.json
   - 各パーツは透明余白を切り落とし、元キャンバス（1752x2336）上の位置 x, y を parts.json に記録
@@ -12,11 +13,18 @@
 import json
 import os
 import sys
+import tempfile
+import zipfile
 
 import numpy as np
 from PIL import Image
 
 SRC = sys.argv[1]
+if SRC.lower().endswith('.zip'):
+    _tmp = tempfile.mkdtemp(prefix='layers_')
+    with zipfile.ZipFile(SRC) as z:
+        z.extractall(_tmp)
+    SRC = _tmp
 OUT = os.path.join(os.path.dirname(__file__), '..', 'assets', 'v2')
 os.makedirs(OUT, exist_ok=True)
 FRONT = os.path.join(SRC, '02_VTuber_Front_BustUp')
