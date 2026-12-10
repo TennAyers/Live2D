@@ -10,63 +10,13 @@
   font-family:"Yu Gothic UI","Meiryo",system-ui,sans-serif;
 }
 *{box-sizing:border-box;user-select:none}
-html,body{margin:0;width:100%;height:100%;background:rgba(0,0,0,0) !important;overflow:hidden}
-#cv{position:fixed;inset:0;width:100%;height:100%;cursor:grab}
-#cv.dragging{cursor:grabbing}
-
-/* ホバー時だけさりげなく表示されるミニ操作バー */
-.hud{
-  position:fixed;left:50%;bottom:10px;transform:translateX(-50%) translateY(8px);
-  display:flex;flex-direction:column;align-items:center;gap:6px;
-  opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;
-  z-index:10;
-}
-body.show-hud:not(.locked) .hud{
-  opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0);
-}
-.bar{
-  display:flex;align-items:center;gap:4px;padding:5px 7px;
-  background:rgba(21,29,43,.84);backdrop-filter:blur(10px);
-  border:1px solid rgba(94,200,242,.28);border-radius:14px;
-  box-shadow:0 8px 24px rgba(0,0,0,.32);
-}
-.btn{
-  border:none;background:rgba(255,255,255,.07);color:#e8f1f8;
-  border-radius:9px;padding:5px 7px;font:inherit;font-size:11px;font-weight:700;
-  cursor:pointer;display:flex;align-items:center;justify-content:center;gap:3px;
-  transition:background .12s,transform .1s,color .12s;white-space:nowrap;
-}
-.btn:hover{background:rgba(94,200,242,.25)}
-.btn:active{transform:scale(.94)}
-.btn.on{background:var(--ice);color:var(--ink)}
-.btn.warn{background:var(--patch);color:#fff}
-.btn.danger:hover{background:#e04848;color:#fff}
-.expr-btn{width:28px;height:28px;padding:0;font-size:12px}
-
-/* トースト通知 */
-.toast{
-  position:fixed;left:50%;top:12px;transform:translateX(-50%) translateY(-10px);
-  background:rgba(21,29,43,.88);color:#e8f1f8;border:1px solid rgba(94,200,242,.35);
-  border-radius:10px;padding:6px 12px;font-size:11px;font-weight:700;
-  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;white-space:nowrap;
-}
-.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+html,body{margin:0;width:100%;height:100%;background:transparent !important;overflow:hidden}
+/* アバター窓にはキャラ以外を一切描かない（操作パネルは配信に映らない別窓 hud.html） */
+#cv{position:fixed;inset:0;width:100%;height:100%}
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div class="toast" id="toast"></div>
-
-<div class="hud" id="hud">
-  <div class="bar" id="exprBar"></div>
-  <div class="bar">
-    <button class="btn" id="bMic" title="マイク口パク (Ctrl+Shift+M)">マイク</button>
-    <button class="btn on" id="bGlasses" title="メガネ ON/OFF">メガネ</button>
-    <button class="btn" id="bView" title="アップ / 全体切替">全体</button>
-    <button class="btn" id="bLock" title="クリック透過ロック (Ctrl+Shift+L)">ロック</button>
-    <button class="btn danger" id="bQuit" title="オーバーレイを終了">×</button>
-  </div>
-</div>
 
 <script>
 // ---------- パーツ定義（assets/real：実写版 1752x2336 レイヤー。tools/build_assets_real.py で生成） ----------
@@ -121,14 +71,19 @@ async function init() {
 
 // ---------- オーバーレイ状態・描画 ----------
 const cv = document.getElementById('cv'), g = cv.getContext('2d', { willReadFrequently: true });
+// 元キャンバス（1752x2336）上のカメラ位置
+// 幅（w）と上端（top）で決めるカメラ。窓が縦に長くなっても頭の大きさは変わらず、体が下まで見える
+// （bust の w・top は main.js の VIEW_W・VIEW_TOP と対応）
 const VIEWS = {
-  bust: { cx: 921, cy: 1130, h: 1500 },
-  full: { cx: 921, cy: 1330, h: 2050 }
+  bust: { cx: 921, top: 360, w: 1752, h: 1400 }, // 横幅＝キャラ全体（左右の肩・袖まで見切れない）
+  full: { cx: 921, top: 320, w: 1820, h: 2040 }
 };
 let viewMode = 'bust', isLocked = false;
 const view = { ...VIEWS.bust };
 const mouse = { x: 0, y: 0 }, look = { x: 0, y: 0 };
-let blinkT = 0, blinkV = 1, nextBlink = 2.2, micLevel = 0, micVowel = 'a', micSmooth = 0;
+let blinkT = 0, blinkV = 1, nextBlink = 2.2;
+// マイク：voiceOpen = 声の大きさから決めた口の開き（0〜1、声と判定したときだけ）、speaking = 声と判定中
+let voiceOpen = 0, voiceOpenSm = 0, speaking = false, micVowel = 'a';
 const phys = { hairB: { x: 0, v: 0 }, bangs: { x: 0, v: 0 }, sideL: { x: 0, v: 0 }, sideR: { x: 0, v: 0 } };
 
 function stepSpring(s, targetVal, k, damp, dt) {
@@ -179,12 +134,12 @@ function drawEye(s, open, smile, dt) {
   const speed = (st.key === 'eyeClosed' || st.prev === 'eyeClosed') && smile < 0.5 ? 22 : 8;
   st.t = Math.min(1, st.t + dt * speed);
   const e = ease(st.t);
-  const cur = P[st.key + s];
+  const curP = P[st.key + s];
   // 見開き（驚き）は目元を少しだけ縦に伸ばす
   const wide = st.key === 'eyeNormal' && open > 1.03 ? 1 + (open - 1) * 0.5 : 1;
   g.save();
-  if (wide !== 1) { const cx = cur.x + cur.w / 2, cy = cur.y + cur.h / 2; g.translate(cx, cy); g.scale(1, wide); g.translate(-cx, -cy); }
-  drawPart(cur);
+  if (wide !== 1) { const cx = curP.x + curP.w / 2, cy = curP.y + curP.h / 2; g.translate(cx, cy); g.scale(1, wide); g.translate(-cx, -cy); }
+  drawPart(curP);
   if (e < 1) drawPart(P[st.prev + s], 1 - e);
   g.restore();
 }
@@ -203,9 +158,10 @@ function drawBrows() {
 // ---------- 口 ----------
 // 口の写真を切り替えるとき、唇の範囲（fx, fy, fw, fh）を前の形から次の形へ連続的に変形させながら入れ替える
 // （簡易モーフィング）。単純な重ね合わせより二重に見えにくく、口がなめらかに動いて見える
+const MOUTH_KEYS = { a: 'mA', i: 'mI', u: 'mU', e: 'mE', o: 'mO' };
 const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 const mouthAnim = { from: 'mNeutral', to: 'mNeutral', t: 1, open: 1, holdUntil: 0 };
-const MOUTH_MORPH_SEC = 0.13;
+const MOUTH_MORPH_SEC = 0.12;
 
 function setMouth(key, now) {
   const m = mouthAnim;
@@ -234,18 +190,21 @@ function drawMouthTo(p, box, alpha) {
   g.restore();
 }
 
-function drawMouth(dt) {
+function drawMouth(dt, talking) {
   const m = mouthAnim;
   m.t = Math.min(1, m.t + dt / MOUTH_MORPH_SEC);
   const k = ease(m.t);
   const a = P[m.from], b = P[m.to];
   const box = lerpBox(lipBox(a), lipBox(b), k);
-  // 口パク中は声の大きさで開き具合を少し変える（閉じ口には適用しない）
-  if (m.to !== 'mNeutral' && micSmooth > 0.04) {
-    const open = 0.82 + Math.min(1, micSmooth * 1.6) * 0.22;
+  // 口パク中は声の大きさで開き具合を連続的に補間（閉じ口には適用しない）
+  const wantOpen = talking && m.to !== 'mNeutral' ? (0.78 + Math.min(1, voiceOpenSm) * 0.26) : 1;
+  m.open += (wantOpen - m.open) * Math.min(1, dt * 18);
+  if (Math.abs(m.open - 1) > 0.005) {
     const cy = box.y + box.h * 0.35;
-    box.h *= open; box.y = cy - box.h * 0.35;
+    box.h *= m.open;
+    box.y = cy - box.h * 0.35;
   }
+  // 次の口を下に描き、前の口を上から薄くしていく（二重に見えにくい）
   drawMouthTo(b, box, 1);
   drawMouthTo(a, box, 1 - k);
 }
@@ -256,20 +215,32 @@ function loop(now) {
   const lerpK = Math.min(1, dt * 10);
   for (const k in cur) cur[k] += (target[k] - cur[k]) * lerpK;
   for (const k in fade) fade[k].t = Math.min(1, fade[k].t + dt * 6);
-  micSmooth += (micLevel - micSmooth) * Math.min(1, dt * 18);
   look.x += (mouse.x - look.x) * Math.min(1, dt * 6);
   look.y += (mouse.y - look.y) * Math.min(1, dt * 6);
 
   nextBlink -= dt;
   if (nextBlink <= 0) { blinkT = 0.16; nextBlink = 2.4 + Math.random() * 3.6; }
-  blinkV = blinkT > 0 ? (blinkT -= dt, Math.abs(blinkT - 0.08) / 0.08) : 1;
+  if (blinkT > 0) {
+    blinkT = Math.max(0, blinkT - dt);
+    // まばたきもイーズ付きでなめらかに閉じて開く
+    const x = Math.abs(blinkT - 0.08) / 0.08;
+    blinkV = x * x * (3 - 2 * x);
+  } else blinkV = 1;
+
+  // 口の開き：開くときは素早く、閉じるときは少しゆっくり
+  voiceOpenSm += (voiceOpen - voiceOpenSm) * Math.min(1, dt * (voiceOpen > voiceOpenSm ? 22 : 11));
 
   const vt = VIEWS[viewMode], camK = Math.min(1, dt * 7);
-  view.cx += (vt.cx - view.cx) * camK; view.cy += (vt.cy - view.cy) * camK; view.h += (vt.h - view.h) * camK;
+  view.cx += (vt.cx - view.cx) * camK;
+  view.top += (vt.top - view.top) * camK;
+  view.w += (vt.w - view.w) * camK;
+  view.h += (vt.h - view.h) * camK;
 
-  const W = cv.width, H = cv.height, s = H / view.h;
+  const W = cv.width, H = cv.height;
+  // 通常は幅に合わせる。横長の窓（ブラウザでの確認時など）や全体表示では高さ側にも収める
+  const s = Math.min(W / view.w, H / view.h);
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
-  g.setTransform(s, 0, 0, s, W / 2 - view.cx * s, H / 2 - view.cy * s);
+  g.setTransform(s, 0, 0, s, W / 2 - view.cx * s, -view.top * s);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
 
   const breath = Math.sin(t * 1.75);
@@ -308,15 +279,15 @@ function loop(now) {
   drawEye('R', cur.eyeR * blinkV, cur.smileEye, dt);
   drawBrows();
   // 口：マイクで声が出ているときは推定した母音、それ以外は表情の口
-  const vowelKey = { a: 'mA', i: 'mI', u: 'mU', e: 'mE', o: 'mO' }[micVowel];
-  setMouth(micSmooth > 0.06 ? vowelKey : fade.mouth.key, now);
-  drawMouth(dt);
+  const talking = speaking || voiceOpenSm > 0.04;
+  setMouth(talking ? MOUTH_KEYS[micVowel] : fade.mouth.key, now);
+  drawMouth(dt, talking);
   g.restore();
 
   // パーカー（フードの襟が首とあごの下に重なる）
   drawPart(P.outfit);
 
-  // 前髪・横髪・メガネ（頭グループと同じ動き）
+  // 前髪・メガネ（頭グループと同じ動き）
   g.save();
   g.translate(HX + relHeadX, HY + relHeadY); g.rotate(relHeadAngle); g.translate(-HX, -HY);
   // 横髪レイヤー（5B/5C）は参考写真にない長い毛束で顔のバランスが崩れるため使わない
@@ -329,186 +300,378 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-// ---------- オーバーレイUI・ドラッグ・自動クリック透過 ----------
-const toastEl = document.getElementById('toast');
-let toastTimer = null;
+// ---------- 操作・状態同期（操作パネルは別窓 hud.html。ここにはUIを描かない） ----------
+const api = window.overlayAPI;
+let curExpr = 0, micOn = false;
+
 function showToast(msg) {
-  toastEl.textContent = msg;
-  toastEl.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  if (api) api.send('toast', msg);
+  else console.log('[toast]', msg);
+}
+function sendState() {
+  if (api) api.send('avatar-state', { expr: curExpr, auto: autoExpr, mic: micOn, speaking, glasses: showGlasses, view: viewMode, voiceExpr: voiceExprOn });
 }
 
-const exprBar = document.getElementById('exprBar');
-const exprBtns = [];
-EXPR.forEach((e, i) => {
-  const b = document.createElement('button');
-  b.className = 'btn expr-btn' + (i === 0 ? ' on' : '');
-  b.textContent = e.label;
-  b.title = `${e.name} (Ctrl+Shift+${i + 1})`;
-  b.onclick = () => setExpr(i);
-  exprBar.appendChild(b);
-  exprBtns.push(b);
-});
-
-function setExpr(i) {
+function applyExpr(i) {
   Object.assign(target, DEF, EXPR[i].v);
   setFade(fade.mouth, EXPR[i].mouth);
   setFade(fade.brows, EXPR[i].brows);
-  exprBtns.forEach((b, j) => b.classList.toggle('on', j === i));
 }
 
-// 透明余白はクリック透過、キャラ本体＆HUDだけ操作可能にする
-const hud = document.getElementById('hud');
-let dragging = false;
-let lastIgnore = false;
+// 手動（ボタン・ショートカット）で選んだ表情。声で一時的に変わった後はここに戻る
+function setExpr(i) {
+  curExpr = i;
+  autoExpr = null;
+  applyExpr(i);
+  sendState();
+}
+
+// ---------- 声で表情（笑い声 → 笑顔、驚きの声 → 驚き） ----------
+let autoExpr = null, autoUntil = 0;
+let voiceExprOn = localStorage.getItem('voiceExpr') !== '0';
+const VOICE_EXPR = {
+  laugh: { idx: 1, sec: 3.0 },     // 笑い続けている間は延長
+  surprise: { idx: 4, sec: 1.8 }
+};
+function onVoiceEvent(ev) {
+  const a = VOICE_EXPR[ev];
+  if (!a || !voiceExprOn) return;
+  const now = performance.now();
+  // 笑っている最中の「驚き」は無視（笑い声の途中の高い声で驚き顔にならないように）
+  if (ev === 'surprise' && autoExpr === VOICE_EXPR.laugh.idx && now < autoUntil) return;
+  if (autoExpr !== a.idx) { autoExpr = a.idx; applyExpr(a.idx); sendState(); }
+  autoUntil = Math.max(autoUntil, now + a.sec * 1000);
+  if (ev === 'surprise') autoUntil = now + a.sec * 1000;
+}
+setInterval(() => {
+  if (autoExpr !== null && performance.now() > autoUntil) { autoExpr = null; applyExpr(curExpr); sendState(); }
+}, 100);
+function toggleVoiceExpr() {
+  voiceExprOn = !voiceExprOn;
+  localStorage.setItem('voiceExpr', voiceExprOn ? '1' : '0');
+  if (!voiceExprOn && autoExpr !== null) { autoExpr = null; applyExpr(curExpr); }
+  showToast(voiceExprOn ? '声で表情 ON（笑い声・驚きの声）' : '声で表情 OFF');
+  sendState();
+}
+
+// アバター窓は常にクリック透過（main.js 参照）。マウス移動だけ受け取り、キャラ本体に乗ったら操作パネルを出す
+let lastHover = false;
 
 function hitTestOpaque(clientX, clientY) {
-  const el = document.elementFromPoint(clientX, clientY);
-  if (el && el.closest('#hud')) return true;
   const d = devicePixelRatio || 1;
   const px = Math.floor(clientX * d), py = Math.floor(clientY * d);
   if (px < 0 || py < 0 || px >= cv.width || py >= cv.height) return false;
   return g.getImageData(px, py, 1, 1).data[3] > 20;
 }
+function setHover(over) {
+  if (over === lastHover) return;
+  lastHover = over;
+  if (api) api.send('avatar-hover', over);
+}
 
 addEventListener('pointermove', e => {
-  if (!window.overlayAPI) {
+  if (!api) {
     // 通常ブラウザでのプレビュー時のフォールバック
     mouse.x = (e.clientX / innerWidth) * 2 - 1;
     mouse.y = (e.clientY / innerHeight) * 2 - 1;
   }
-  if (dragging) return; // 移動はメインプロセスがカーソル位置から行う
-  const over = hitTestOpaque(e.clientX, e.clientY);
-  document.body.classList.toggle('show-hud', over);
-  if (window.overlayAPI && !isLocked) {
-    const shouldIgnore = !over;
-    if (shouldIgnore !== lastIgnore) {
-      lastIgnore = shouldIgnore;
-      window.overlayAPI.setIgnoreMouse(shouldIgnore);
-    }
-  }
+  setHover(!isLocked && hitTestOpaque(e.clientX, e.clientY));
 });
-
-addEventListener('pointerleave', () => {
-  if (!dragging) document.body.classList.remove('show-hud');
-});
-
-cv.addEventListener('pointerdown', e => {
-  if (isLocked || e.button !== 0) return;
-  if (!hitTestOpaque(e.clientX, e.clientY)) return;
-  dragging = true;
-  cv.classList.add('dragging');
-  cv.setPointerCapture(e.pointerId);
-  if (window.overlayAPI) window.overlayAPI.dragStart();
-});
-function endDrag() {
-  if (!dragging) return;
-  dragging = false;
-  cv.classList.remove('dragging');
-  if (window.overlayAPI) window.overlayAPI.dragEnd();
-}
-cv.addEventListener('pointerup', endDrag);
-cv.addEventListener('pointercancel', endDrag);
-cv.addEventListener('lostpointercapture', endDrag);
-
-addEventListener('wheel', e => {
-  if (isLocked || !window.overlayAPI) return;
-  e.preventDefault();
-  window.overlayAPI.resizeWindow(e.deltaY < 0 ? 1.07 : 0.93);
-}, { passive: false });
+addEventListener('pointerleave', () => setHover(false));
 
 addEventListener('keydown', e => {
   const n = +e.key;
   if (n >= 1 && n <= EXPR.length) setExpr(n - 1);
 });
 
-// マイク口パク
-let micStream = null, micCtx = null;
-const bMic = document.getElementById('bMic');
-async function toggleMic() {
-  if (micStream) {
-    micStream.getTracks().forEach(tr => tr.stop());
-    if (micCtx) micCtx.close();
-    micStream = null; micCtx = null; micLevel = 0;
-    bMic.classList.remove('warn'); bMic.textContent = 'マイク';
-    showToast('マイク口パク OFF');
-    return;
+// ---------- マイク口パク：声だけに反応し、母音を推定して口の形を合わせる ----------
+// 1) 雑音レベルを自動で学習し、それより十分大きい音だけを対象にする
+// 2) 声帯の振動（基本周波数 70〜450Hz の周期性）がある音だけを「声」と判定
+//    → キーボード・マウスのクリック音、物音、ファンやエアコンの音には反応しない
+// 3) 声の共鳴（フォルマント F1・F2）を LPC 分析で求め、あ・い・う・え・お を判定
+// ==VOICE-BEGIN==（ここから ==VOICE-END== までは Node でのテストでも読み込む）
+// 日本語母音のフォルマント代表値（男女の中間付近、Hz）
+// （高い声は倍音の影響で F1 が高めに出やすいので、F2 を重視して判定する）
+const VOWEL_PROTO = { a: [820, 1330], i: [320, 2650], u: [380, 1500], e: [500, 2050], o: [510, 900] };
+
+// Levinson-Durbin 法で LPC 係数を求める
+function lpc(x, order) {
+  const n = x.length, r = new Float64Array(order + 1);
+  for (let l = 0; l <= order; l++) { let s = 0; for (let i = l; i < n; i++) s += x[i] * x[i - l]; r[l] = s; }
+  if (r[0] <= 0) return null;
+  r[0] *= 1.0001; // 数値安定化
+  const a = new Float64Array(order + 1); a[0] = 1;
+  let err = r[0];
+  for (let i = 1; i <= order; i++) {
+    let acc = r[i];
+    for (let j = 1; j < i; j++) acc += a[j] * r[i - j];
+    const k = -acc / err;
+    const prev = a.slice();
+    for (let j = 1; j < i; j++) a[j] = prev[j] + k * prev[i - j];
+    a[i] = k;
+    err *= 1 - k * k;
+    if (err <= 0) return null;
   }
-  try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    micCtx = new AudioContext();
-    const an = micCtx.createAnalyser();
-    an.fftSize = 2048; an.smoothingTimeConstant = 0.5;
-    micCtx.createMediaStreamSource(micStream).connect(an);
-    const buf = new Uint8Array(an.fftSize);
-    const spec = new Float32Array(an.frequencyBinCount);
-    const binHz = micCtx.sampleRate / an.fftSize;
-    let vowelHold = 0, lastTick = performance.now();
-    bMic.classList.add('warn'); bMic.textContent = '口パク中';
-    showToast('マイク口パク ON');
-    (function tick(now = performance.now()) {
-      if (!micStream) return;
-      const dtm = (now - lastTick) / 1000; lastTick = now;
-      an.getByteTimeDomainData(buf);
-      let m = 0;
-      for (const v of buf) m = Math.max(m, Math.abs(v - 128));
-      micLevel = Math.min(1, Math.max(0, (m - 6) / 36));
-      // 声の周波数の重心から母音をおおまかに推定（F1: 250〜1000Hz、F2: 900〜3000Hz）
+  return a;
+}
+
+// LPC スペクトル包絡のピークから F1・F2 を求める
+function formants(x, fs) {
+  const n = x.length, y = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const pre = x[i] - 0.94 * (i > 0 ? x[i - 1] : 0);
+    y[i] = pre * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (n - 1)));
+  }
+  const a = lpc(y, 12);
+  if (!a) return null;
+  const peaks = [];
+  let p2 = 0, p1 = 0;
+  for (let f = 100; f <= 4000; f += 20) {
+    const w = 2 * Math.PI * f / fs;
+    let re = 0, im = 0;
+    for (let k = 0; k < a.length; k++) { re += a[k] * Math.cos(w * k); im -= a[k] * Math.sin(w * k); }
+    const mag = 1 / (re * re + im * im);
+    if (p1 > p2 && p1 > mag && f > 200) peaks.push(f - 20);
+    p2 = p1; p1 = mag;
+  }
+  const f1 = peaks.find(f => f >= 200 && f <= 1100);
+  if (f1 == null) return null;
+  const f2 = peaks.find(f => f > f1 + 180 && f >= 650 && f <= 3300);
+  return { f1, f2: f2 == null ? f1 + 300 : f2 };
+}
+
+function classifyVowel(f1, f2) {
+  let best = 'a', bd = Infinity;
+  for (const v in VOWEL_PROTO) {
+    const [p1, p2] = VOWEL_PROTO[v];
+    const d1 = Math.log(f1 / p1), d2 = Math.log(f2 / p2);
+    const d = d1 * d1 * 0.5 + d2 * d2;
+    if (d < bd) { bd = d; best = v; }
+  }
+  return best;
+}
+
+// 声の周期性（c: 0〜1、高いほど「声帯が振動している＝声」）と声の高さ f0（Hz）
+function voicedClarity(x, fs) {
+  const n = x.length;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += x[i];
+  mean /= n;
+  const z = new Float64Array(n);
+  for (let i = 0; i < n; i++) z[i] = x[i] - mean;
+  const lo = Math.floor(fs / 450), hi = Math.min(n - 32, Math.ceil(fs / 70));
+  let best = 0, bestLag = 0;
+  for (let l = lo; l <= hi; l++) {
+    let s = 0, e1 = 0, e2 = 0;
+    for (let i = 0; i + l < n; i++) { const u = z[i], v = z[i + l]; s += u * v; e1 += u * u; e2 += v * v; }
+    const c = s / Math.sqrt(e1 * e2 + 1e-12);
+    if (c > best) { best = c; bestLag = l; }
+  }
+  return { c: best, f0: bestLag ? fs / bestLag : 0 };
+}
+
+// 1フレーム（約43msの音、15msごと）を渡すと、話し中か・口の開き・母音・イベント（笑い / 驚き）を返す
+function createVoiceAnalyzer(fs) {
+  let noiseDb = -55;          // 学習した雑音レベル
+  let voicedRun = 0;          // 連続して声と判定したフレーム数
+  let hangover = 0;           // 声の直後の子音・息継ぎをつなぐ猶予時間
+  let speaking = false, vowel = 'a', vowelHold = 0, t = 0;
+  const votes = { a: 0, i: 0, u: 0, e: 0, o: 0 };
+  let f0Avg = 0;              // その人のふだんの声の高さ（対数で平均）
+
+  // --- 笑い声：短い「は」「へ」などが 1秒に3〜7回、同じ母音・同じ間隔で、毎回しっかり途切れながら続く ---
+  const bursts = [];          // 直近の音の粒 { start, dur, vowel }
+  let curB = null, gapMin = Infinity, lastPeak = 0;
+  // --- 驚き：しばらく静かな後に、急に大きく高い声が短く出て、すぐ終わる（「えっ」「わっ」） ---
+  let lastSpeechEnd = -10, utt = null;
+
+  function closeBurst(events) {
+    const vs = curB.vowels; let dom = null, dn = 0, tot = 0;
+    for (const k in vs) { tot += vs[k]; if (vs[k] > dn) { dn = vs[k]; dom = k; } }
+    bursts.push({ start: curB.start, dur: curB.end - curB.start + 0.015, vowel: dn >= tot * 0.5 ? dom : null, dip: curB.dip });
+    curB = null;
+    while (bursts.length && t - bursts[0].start > 2.0) bursts.shift();
+    // 直近3粒で判定
+    if (bursts.length >= 3) {
+      const b = bursts.slice(-3);
+      const ioi1 = b[1].start - b[0].start, ioi2 = b[2].start - b[1].start;
+      const okIoi = [ioi1, ioi2].every(v => v >= 0.13 && v <= 0.36) && Math.max(ioi1, ioi2) / Math.min(ioi1, ioi2) < 1.45;
+      const okDur = b.every(x => x.dur >= 0.04 && x.dur <= 0.24);
+      const okDip = b[1].dip >= 9 && b[2].dip >= 9; // 粒と粒のあいだでしっかり音が下がる（息の「h」や無音）
+      const okVowel = b[0].vowel && b[0].vowel === b[1].vowel && b[1].vowel === b[2].vowel;
+      if (okIoi && okDur && okDip && okVowel) events.push('laugh');
+    }
+  }
+
+  return {
+    get speaking() { return speaking; },
+    frame(x, dtm) {
+      t += dtm;
+      const events = [];
+      let sum = 0;
+      for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+      const db = 10 * Math.log10(sum / x.length + 1e-12);
+
+      // 雑音レベル：静かなときは素早く下げ、声でないときだけゆっくり上げる
+      if (db < noiseDb) noiseDb += (db - noiseDb) * 0.3;
+      else if (!speaking) noiseDb += Math.min(db - noiseDb, 2.5 * dtm);
+      noiseDb = Math.max(-80, Math.min(-25, noiseDb));
+      const snr = db - noiseDb;
+
+      const loudEnough = snr > 9 && db > -52;
+      const vc = loudEnough ? voicedClarity(x, fs) : { c: 0, f0: 0 };
+      const voiced = loudEnough && vc.c > 0.55;
+      voicedRun = voiced ? voicedRun + 1 : 0;
+
+      // 2フレーム（約30ms）以上続いた声で話し始めと判定。単発のクリック音などは無視
+      if (voicedRun >= 2) hangover = 0.16;
+      else if (speaking && snr > 12) hangover = Math.max(hangover, 0.06);
+      hangover -= dtm;
+      const wasSpeaking = speaking;
+      speaking = hangover > 0;
+
+      // 母音：声のフレームだけで判定し、数フレームの投票でブレを抑える
+      let fv = null;
       vowelHold -= dtm;
-      if (micLevel > 0.08 && vowelHold <= 0) {
-        an.getFloatFrequencyData(spec);
-        const centroid = (lo, hi) => {
-          let sw = 0, sf = 0;
-          for (let k = Math.floor(lo / binHz); k <= Math.ceil(hi / binHz); k++) {
-            const w = Math.pow(10, spec[k] / 20); sw += w; sf += w * k * binHz;
-          }
-          return sw > 0 ? sf / sw : 0;
-        };
-        const f1 = centroid(250, 1000), f2 = centroid(900, 3000);
-        const v = f2 > 1750 ? (f1 < 430 ? 'i' : 'e') : (f1 > 560 ? 'a' : (f2 < 1300 ? 'o' : 'u'));
-        if (v !== micVowel) { micVowel = v; vowelHold = 0.09; } // 小刻みに切り替わりすぎないよう少し保持
+      if (voiced) {
+        const fm = formants(x, fs);
+        if (fm) {
+          fv = classifyVowel(fm.f1, fm.f2);
+          for (const k in votes) votes[k] *= 0.6;
+          votes[fv] += 1;
+          let best = vowel;
+          for (const k in votes) if (votes[k] > votes[best] + 0.35) best = k;
+          if (best !== vowel && vowelHold <= 0) { vowel = best; vowelHold = 0.08; }
+        }
       }
-      requestAnimationFrame(tick);
-    })();
+
+      // 笑い声：声の粒を切り出す
+      const on = voiced && snr > 12;
+      if (on) {
+        if (!curB) curB = { start: t, end: t, peak: snr, vowels: {}, dip: Number.isFinite(gapMin) ? (lastPeak - gapMin) : 0 };
+        curB.end = t; curB.peak = Math.max(curB.peak, snr);
+        if (fv) curB.vowels[fv] = (curB.vowels[fv] || 0) + 1;
+        gapMin = Infinity;
+      } else {
+        gapMin = Math.min(gapMin, snr);
+        if (curB && t - curB.end > 0.03) { lastPeak = curB.peak; closeBurst(events); }
+      }
+
+      // 驚き：ひとまとまりの発声（utt）ごとに判定
+      if (speaking && !wasSpeaking) {
+        utt = { start: t, quietBefore: t - lastSpeechEnd, peak: snr, peakAt: t, f0max: 0, voicedFrames: 0, lastVoiced: t };
+      }
+      if (utt && speaking) {
+        if (snr > utt.peak) { utt.peak = snr; utt.peakAt = t; }
+        if (voiced) { utt.voicedFrames++; utt.lastVoiced = t; if (vc.f0 > utt.f0max) utt.f0max = vc.f0; }
+      }
+      if (!speaking && wasSpeaking && utt) {
+        const dur = utt.lastVoiced - utt.start;
+        const high = f0Avg > 0 && utt.f0max > f0Avg * 1.25;
+        if (utt.quietBefore >= 0.5 && dur >= 0.06 && dur <= 0.5 && utt.peak >= 22 &&
+            utt.peakAt - utt.start <= 0.12 && utt.voicedFrames >= 3 && high) events.push('surprise');
+        lastSpeechEnd = t;
+        utt = null;
+      }
+      // ふだんの声の高さを学習（はっきりした声だけ）
+      if (voiced && vc.c > 0.7 && vc.f0 > 70) f0Avg = f0Avg ? Math.exp(Math.log(f0Avg) * 0.985 + Math.log(vc.f0) * 0.015) : vc.f0;
+
+      const open = speaking ? Math.max(0.12, Math.min(1, (snr - 8) / 22)) : 0;
+      return { speaking, open, vowel, events, snr, voiced, f0: vc.f0 };
+    }
+  };
+}
+// ==VOICE-END==
+
+let micStream = null, micCtx = null, micTimer = null;
+
+function stopMic(quiet) {
+  if (micTimer) clearInterval(micTimer);
+  if (micStream) micStream.getTracks().forEach(tr => tr.stop());
+  if (micCtx) micCtx.close();
+  micStream = null; micCtx = null; micTimer = null;
+  micOn = false; speaking = false; voiceOpen = 0;
+  if (!quiet) showToast('マイク口パク OFF');
+  sendState();
+}
+
+async function startMic() {
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false }
+    });
   } catch {
     showToast('マイクにアクセスできません');
+    return;
   }
+  micCtx = new AudioContext();
+  const src = micCtx.createMediaStreamSource(micStream);
+  // 声の帯域だけを通す（低い振動音・高い擦れ音をカット）
+  const hp = micCtx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 80;
+  const lp = micCtx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4800;
+  const an = micCtx.createAnalyser(); an.fftSize = 2048;
+  src.connect(hp); hp.connect(lp); lp.connect(an);
+
+  const raw = new Float32Array(an.fftSize);
+  const dec = Math.max(1, Math.round(micCtx.sampleRate / 11025)); // 約11kHz に間引いて解析
+  const x = new Float64Array(Math.floor(an.fftSize / dec));
+  const va = createVoiceAnalyzer(micCtx.sampleRate / dec);
+  let lastT = performance.now();
+
+  micOn = true;
+  showToast('マイク口パク ON（声だけに反応します）');
+  sendState();
+
+  micTimer = setInterval(() => {
+    if (!micStream) return;
+    const now = performance.now(), dtm = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+    an.getFloatTimeDomainData(raw);
+    for (let i = 0; i < x.length; i++) x[i] = raw[i * dec];
+    const r = va.frame(x, dtm);
+    const was = speaking;
+    speaking = r.speaking;
+    voiceOpen = r.open;
+    micVowel = r.vowel;
+    if (speaking !== was) sendState();
+    for (const ev of r.events) onVoiceEvent(ev);
+  }, 15);
 }
-bMic.onclick = toggleMic;
 
-const bGlasses = document.getElementById('bGlasses');
-bGlasses.onclick = () => { showGlasses = !showGlasses; bGlasses.classList.toggle('on', showGlasses); showToast(showGlasses ? 'メガネ ON' : 'メガネ OFF'); };
-
-const bView = document.getElementById('bView');
-bView.onclick = () => {
-  viewMode = viewMode === 'bust' ? 'full' : 'bust';
-  bView.textContent = viewMode === 'bust' ? '全体' : 'アップ';
-  bView.classList.toggle('on', viewMode === 'full');
-};
-
-document.getElementById('bLock').onclick = () => {
-  if (window.overlayAPI) window.overlayAPI.setLocked(true);
-};
-document.getElementById('bQuit').onclick = () => {
-  if (window.overlayAPI) window.overlayAPI.quit();
-};
+function toggleMic() { if (micOn) stopMic(); else startMic(); }
+function toggleGlasses() { showGlasses = !showGlasses; showToast(showGlasses ? 'メガネ ON' : 'メガネ OFF'); sendState(); }
+function toggleView() { viewMode = viewMode === 'bust' ? 'full' : 'bust'; sendState(); }
 
 // Electron メインプロセスからのイベント受信
-if (window.overlayAPI) {
-  window.overlayAPI.onCursor(pos => { mouse.x = pos.x; mouse.y = pos.y; });
-  window.overlayAPI.onExpr(idx => { setExpr(idx); showToast(`表情: ${EXPR[idx].name}`); });
-  window.overlayAPI.onToggleMic(() => toggleMic());
-  window.overlayAPI.onResetView(() => { viewMode = 'bust'; bView.textContent = '全体'; bView.classList.remove('on'); });
-  window.overlayAPI.onLockChanged(locked => {
+if (api) {
+  api.onCursor(pos => { mouse.x = pos.x; mouse.y = pos.y; });
+  api.onExpr(idx => { setExpr(idx); showToast(`表情: ${EXPR[idx].name}`); });
+  api.onToggleMic(() => toggleMic());
+  api.onResetView(() => { viewMode = 'bust'; sendState(); });
+  api.onLockChanged(locked => {
     isLocked = locked;
     document.body.classList.toggle('locked', locked);
-    showToast(locked ? 'クリック透過ロック ON（Ctrl+Shift+L で解除）' : 'クリック透過ロック OFF');
+    if (locked) setHover(false);
+  });
+  // 操作レイヤーでクリックされた位置がキャラの上か（ドラッグ開始の判定）
+  api.on('hover-reset', () => { lastHover = false; });
+  api.on('hit-test', q => api.send('hit-result', { id: q.id, opaque: hitTestOpaque(q.x, q.y) }));
+  api.on('hud-cmd', c => {
+    if (c.type === 'expr') setExpr(+c.value);
+    else if (c.type === 'mic') toggleMic();
+    else if (c.type === 'glasses') toggleGlasses();
+    else if (c.type === 'view') toggleView();
+    else if (c.type === 'voiceExpr') toggleVoiceExpr();
   });
 }
 
+// 動作確認用（通常は使わない）：?expr=3 などで初期表情、?view=full で全体表示
+const qp = new URLSearchParams(location.search);
+if (qp.has('expr')) setExpr(+qp.get('expr'));
+if (qp.get('view') === 'full') { viewMode = 'full'; Object.assign(view, VIEWS.full); }
+
 resize();
 init();
+sendState();
 </script>
 </body>
 </html>
