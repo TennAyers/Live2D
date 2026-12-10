@@ -44,13 +44,13 @@ Live2D/
 ├─ tools/build_assets.py                 … アニメキャラ版の元素材から assets/v2 を生成
 ├─ docs/                                 … 変更内容メモ・素材再生成プロンプト
 └─ source/  … 元素材置き場（ZIP など。容量が大きいので Git には入れない）
-   ├─ real/vtuber_layers_corrected_pack-v3.zip（最新） / real_complete_41files-v2.zip（旧）
+   ├─ real/vtuber_layers_corrected_pack-v4.zip（最新） / -v3.zip（い・う・え・お・笑顔の口を補う） / real_complete_41files-v2.zip（旧）
    └─ anime/vtuber_character_layers.zip
 ```
 
 ## パーツの作り直し
 元素材を差し替えたときは、次のコマンドで `assets/real` を作り直します（Pillow と numpy が必要）。
 ```
-python tools/build_assets_real.py source/real/vtuber_layers_corrected_pack-v3.zip
+python tools/build_assets_real.py source/real/vtuber_layers_corrected_pack-v4.zip source/real/vtuber_layers_corrected_pack-v3.zip
 ```
 v3 素材は目・口が参考写真と同じ位置に揃っているので、位置の補正はせずそのまま使っています。
