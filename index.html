@@ -17,21 +17,24 @@ html,body{margin:0;height:100%;background:var(--snow);color:var(--ink)}
 .app{display:grid;grid-template-columns:1fr 380px;height:100vh}
 .stage{position:relative;overflow:hidden;
   background:
-    repeating-linear-gradient(0deg,transparent 0 63px,#d5e2ec 63px 64px),
-    linear-gradient(180deg,#eaf5fc,#f6f9fc 70%);}
+    repeating-linear-gradient(0deg,transparent 0 63px,#d9e6f0 63px 64px),
+    radial-gradient(circle at 50% 40%, #ffffff 0%, #eaf5fc 65%, #dfeef8 100%);}
 .stage.chroma{background:#00b140}
 canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
-.stage .hint{position:absolute;left:20px;bottom:16px;font-size:13px;color:#6b7b8c}
+canvas:active{cursor:grabbing}
+.stage .hint{position:absolute;left:20px;bottom:16px;font-size:13px;color:#5f7285;
+  background:rgba(255,255,255,.72);backdrop-filter:blur(6px);padding:5px 10px;border-radius:8px;pointer-events:none}
 .stage.chroma .hint{display:none}
 .zoom{position:absolute;right:16px;bottom:14px;display:flex;gap:6px}
-.zoom button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
+.zoom button{border:1px solid var(--line);background:rgba(255,255,255,.92);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;font-weight:700;color:var(--ink);cursor:pointer;transition:background .15s,border-color .15s}
+.zoom button:hover{background:#fff;border-color:var(--ice)}
+.zoom button.active{background:var(--ink);color:#fff;border-color:var(--ink)}
 
-aside{background:var(--ink);color:#e8f1f8;overflow-y:auto;padding:22px 22px 40px}
+aside{background:var(--ink);color:#e8f1f8;overflow-y:auto;overflow-x:hidden;padding:22px 22px 40px}
 h1{font-size:22px;font-weight:900;margin:0 0 2px;letter-spacing:.02em}
 .sub{font-size:13px;color:#8ea3b8;margin:0 0 22px}
-h2{font-size:14px;font-weight:700;margin:26px 0 10px;color:var(--ice)}
+h2{font-size:14px;font-weight:700;margin:24px 0 10px;color:var(--ice)}
 .pads{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-aside{overflow-x:hidden}
 .pad{aspect-ratio:1;border:2px solid #2c3a50;background:#232f43;color:#e8f1f8;border-radius:14px;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;font:inherit;font-size:12px;
   transition:transform .12s,border-color .12s,background .12s}
@@ -48,8 +51,9 @@ input[type=range]{width:100%;accent-color:var(--ice)}
 .toggles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .tg{display:flex;align-items:center;gap:8px;background:#232f43;border-radius:10px;padding:9px 11px;font-size:13px;cursor:pointer}
 .tg input{accent-color:var(--ice)}
-.actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-.btn{border:none;border-radius:10px;padding:10px 14px;font:inherit;font-size:13px;font-weight:700;cursor:pointer;background:#2c3a50;color:#e8f1f8}
+.actions{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.btn{border:none;border-radius:10px;padding:10px 14px;font:inherit;font-size:13px;font-weight:700;cursor:pointer;background:#2c3a50;color:#e8f1f8;transition:filter .15s}
+.btn:hover{filter:brightness(1.1)}
 .btn.primary{background:var(--ice);color:var(--ink)}
 .btn.on{background:var(--patch);color:#fff}
 @media (max-width:860px){.app{grid-template-columns:1fr;grid-template-rows:60vh auto;height:auto}.stage{height:60vh}}
@@ -60,9 +64,9 @@ input[type=range]{width:100%;accent-color:var(--ice)}
 <div class="app">
   <main class="stage" id="stage">
     <canvas id="cv"></canvas>
-    <div class="hint">マウスを動かすと視線と顔が追従します ・ 数字キー 1〜8 で表情切替</div>
+    <div class="hint">マウスで視線・顔が追従 ・ ホイールで拡大縮小 ・ 数字キー 1〜8 で表情切替</div>
     <div class="zoom">
-      <button id="zBust">バストアップ</button>
+      <button id="zBust" class="active">バストアップ</button>
       <button id="zFull">全身</button>
     </div>
   </main>
@@ -97,188 +101,984 @@ input[type=range]{width:100%;accent-color:var(--ice)}
 </div>
 
 <script>
-// ---------- パーツ定義（各シートは 2000x1125、正面は左列 x0–500） ----------
-const SRC={body:'assets/body.webp',face:'assets/face.webp',hairF:'assets/hair_front.webp',hairB:'assets/hair_back.webp',
-  coat:'assets/coat.webp',outfit:'assets/outfit.webp',et:'assets/ears_tail.webp'};
-const COL={x:0,y:0,w:500,h:1125};
+// ---------- アセット定義（各シートは 2000x1125 透過WebP、正面は左列 x=0〜500） ----------
+const SRC = {
+  body: 'assets/body.webp',
+  face: 'assets/face.webp',
+  hairF: 'assets/hair_front.webp',
+  hairB: 'assets/hair_back.webp',
+  coat: 'assets/coat.webp',
+  outfit: 'assets/outfit.webp',
+  et: 'assets/ears_tail.webp',
+  mouthSheet: 'assets/mouth_sheet.jpg'
+};
+const COL = { x: 0, y: 0, w: 500, h: 1125 };
 
 // 表情パラメータ
-const PARAMS=[
-  ['eyeL','左目の開き',0,1.2,1],['eyeR','右目の開き',0,1.2,1],['smileEye','目の笑い',0,1,0],
-  ['brow','眉の上下',-1,1,0],['browAng','眉の角度',-1,1,0],['mouthOpen','口の開き',0,1,0],
-  ['mouthForm','口角',-1,1,0.2],['blush','頬の赤み',0,1,0],['headTilt','首かしげ',-1,1,0]];
-const EXPR=[
-  {id:'normal',name:'通常',v:{}},
-  {id:'smile',name:'笑顔',v:{smileEye:1,mouthForm:1,mouthOpen:.45,blush:.35,brow:.2}},
-  {id:'angry',name:'怒り',v:{eyeL:.75,eyeR:.75,brow:-.5,browAng:1,mouthForm:-.8,mouthOpen:.2}},
-  {id:'sad',name:'悲しい',v:{eyeL:.7,eyeR:.7,brow:.4,browAng:-1,mouthForm:-1,headTilt:-.3}},
-  {id:'surprise',name:'驚き',v:{eyeL:1.2,eyeR:1.2,brow:1,mouthOpen:1,mouthForm:0}},
-  {id:'jito',name:'ジト目',v:{eyeL:.4,eyeR:.4,brow:-.3,mouthForm:-.3}},
-  {id:'wink',name:'ウインク',v:{eyeL:1,eyeR:0,mouthForm:1,mouthOpen:.3,headTilt:.35,blush:.2}},
-  {id:'shy',name:'照れ',v:{eyeL:.8,eyeR:.8,smileEye:.4,blush:1,brow:.3,browAng:-.5,mouthForm:.5,headTilt:.4}}];
-const DEF=Object.fromEntries(PARAMS.map(p=>[p[0],p[4]]));
-const target={...DEF}, cur={...DEF};
+const PARAMS = [
+  ['eyeL', '左目の開き', 0, 1.2, 1],
+  ['eyeR', '右目の開き', 0, 1.2, 1],
+  ['smileEye', '目の笑い', 0, 1, 0],
+  ['brow', '眉の上下', -1, 1, 0],
+  ['browAng', '眉の角度', -1, 1, 0],
+  ['mouthOpen', '口の開き', 0, 1, 0],
+  ['mouthForm', '口角', -1, 1, 0.25],
+  ['blush', '頬の赤み', 0, 1, 0],
+  ['headTilt', '首かしげ', -1, 1, 0]
+];
 
-// ---------- 画像読み込み＆白背景の除去 ----------
-const load=s=>new Promise((r,j)=>{const i=new Image();i.onload=()=>r(i);i.onerror=j;i.src=s});
-function knockout(img,box,thr=236){
-  const c=document.createElement('canvas');c.width=box.w;c.height=box.h;
-  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(img,box.x,box.y,box.w,box.h,0,0,box.w,box.h);
-  const d=g.getImageData(0,0,box.w,box.h),p=d.data,W=box.w,H=box.h,seen=new Uint8Array(W*H),st=[];
-  const white=i=>p[i*4]>thr&&p[i*4+1]>thr&&p[i*4+2]>thr;
-  for(let x=0;x<W;x++){st.push(x,(H-1)*W+x)}for(let y=0;y<H;y++){st.push(y*W,y*W+W-1)}
-  while(st.length){const i=st.pop();if(seen[i]||!white(i))continue;seen[i]=1;p[i*4+3]=0;
-    const x=i%W;if(x>0)st.push(i-1);if(x<W-1)st.push(i+1);if(i>=W)st.push(i-W);if(i<W*(H-1))st.push(i+W);}
-  // 境界のフリンジを半透明に
-  for(let i=0;i<W*H;i++){if(seen[i])continue;const x=i%W;
-    if((x>0&&seen[i-1])||(x<W-1&&seen[i+1])||(i>=W&&seen[i-W])||(i<W*(H-1)&&seen[i+W])){
-      const l=(p[i*4]+p[i*4+1]+p[i*4+2])/3;p[i*4+3]=Math.min(255,Math.max(40,(255-l)*6));}}
-  g.putImageData(d,0,0);return c;
-}
-function cut(src,x,y,w,h,clear=true){
-  const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(src,x,y,w,h,0,0,w,h);
-  if(clear)src.getContext('2d').clearRect(x,y,w,h);return {c,x,y,w,h};
+const EXPR = [
+  { id: 'normal', name: '通常', v: {} },
+  { id: 'smile', name: '笑顔', v: { smileEye: 1, mouthForm: 1, mouthOpen: .42, blush: .35, brow: .22 } },
+  { id: 'angry', name: '怒り', v: { eyeL: .78, eyeR: .78, brow: -.5, browAng: 1, mouthForm: -.85, mouthOpen: .18 } },
+  { id: 'sad', name: '悲しい', v: { eyeL: .72, eyeR: .72, brow: .45, browAng: -1, mouthForm: -1, headTilt: -.32 } },
+  { id: 'surprise', name: '驚き', v: { eyeL: 1.18, eyeR: 1.18, brow: 1, mouthOpen: .95, mouthForm: 0 } },
+  { id: 'jito', name: 'ジト目', v: { eyeL: .42, eyeR: .42, brow: -.35, mouthForm: -.3 } },
+  { id: 'wink', name: 'ウインク', v: { eyeL: 1, eyeR: 0, mouthForm: 1, mouthOpen: .28, headTilt: .35, blush: .25 } },
+  { id: 'shy', name: '照れ', v: { eyeL: .82, eyeR: .82, smileEye: .4, blush: 1, brow: .32, browAng: -.55, mouthForm: .5, headTilt: .42 } }
+];
+
+const DEF = Object.fromEntries(PARAMS.map(p => [p[0], p[4]]));
+const target = { ...DEF }, cur = { ...DEF };
+
+// ---------- 画像ユーティリティ（透過WebPのアルファをそのまま活かして切り出し） ----------
+const load = s => new Promise((r, j) => {
+  const i = new Image();
+  i.onload = () => r(i);
+  i.onerror = j;
+  i.src = s;
+});
+
+function crop(img, box) {
+  const c = document.createElement('canvas');
+  c.width = box.w;
+  c.height = box.h;
+  c.getContext('2d').drawImage(img, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+  return c;
 }
 
-let P={},skin='#fbe3d6';
-async function init(){
-  const I={};for(const k in SRC)I[k]=await load(SRC[k]);
-  P.body=knockout(I.body,COL);
-  P.hairB=knockout(I.hairB,COL);P.hairF=knockout(I.hairF,{x:0,y:0,w:500,h:400});
-  P.coat=knockout(I.coat,COL);
-  { // コート内側の黒い裏地を抜いて、中の服を見せる（完成形に合わせる）
-    const cg=P.coat.getContext('2d'),d=cg.getImageData(176,255,132,450),p=d.data;
-    for(let i=0;i<p.length;i+=4){if(p[i]+p[i+1]+p[i+2]<260)p[i+3]=0}
-    cg.putImageData(d,176,255);cg.clearRect(178,640,128,100);}
-  P.outfit=knockout(I.outfit,{x:0,y:0,w:500,h:720});P.shoes=knockout(I.outfit,{x:0,y:900,w:500,h:225});
-  P.ears=knockout(I.et,{x:0,y:0,w:500,h:200});P.tail=knockout(I.et,{x:200,y:420,w:250,h:540});
-  const face=knockout(I.face,{x:0,y:0,w:500,h:260},242);
-  // 肌色を体シートから取得
-  const sp=P.body.getContext('2d').getImageData(250,170,1,1).data;skin=`rgb(${sp[0]},${sp[1]},${sp[2]})`;
-  // 顔パーツを分解
-  P.eyeL=cut(face,196,139,48,36);P.eyeR=cut(face,256,139,48,36);
-  P.browL=cut(face,196,120,48,19);P.browR=cut(face,256,120,48,19);
-  face.getContext('2d').clearRect(228,188,44,16); // 元の口を消す
-  P.face=face;
+function cut(src, x, y, w, h, clear = true) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  c.getContext('2d').drawImage(src, x, y, w, h, 0, 0, w, h);
+  if (clear) src.getContext('2d').clearRect(x, y, w, h);
+  return { c, x, y, w, h };
+}
+
+// 顎の輪郭カーブ（body.webp の実測値に一致する二次曲線）
+function chinCurveY(x) {
+  const dx = x - 250;
+  return 220.8 - 0.0185 * dx * dx;
+}
+
+// body.webp から「頭」「可動首（マフラーの中〜顎に繋ぐ）」「体」を分離
+function splitHeadAndBody(bodyCanvas) {
+  const W = bodyCanvas.width, H = bodyCanvas.height;
+
+  // 1) 頭キャンバス：顎カーブより上を滑らかに切り抜く
+  const head = document.createElement('canvas');
+  head.width = W;
+  head.height = 260;
+  const hg = head.getContext('2d', { willReadFrequently: true });
+  hg.drawImage(bodyCanvas, 0, 0, W, 260, 0, 0, W, 260);
+  const hd = hg.getImageData(0, 0, W, 260);
+  const hp = hd.data;
+  for (let y = 185; y < 260; y++) {
+    for (let x = 0; x < W; x++) {
+      const cy = chinCurveY(x);
+      if (y > cy + 2.2) {
+        hp[(y * W + x) * 4 + 3] = 0;
+      } else if (y > cy + 0.5) {
+        const t = 1 - (y - (cy + 0.5)) / 1.7;
+        hp[(y * W + x) * 4 + 3] = Math.round(hp[(y * W + x) * 4 + 3] * Math.max(0, t));
+      }
+    }
+  }
+  hg.putImageData(hd, 0, 0);
+
+  // 2) 体キャンバス：頭と首の上部（y < 242）を消去し、二重首にならないようにする
+  const body = document.createElement('canvas');
+  body.width = W;
+  body.height = H;
+  const bg = body.getContext('2d', { willReadFrequently: true });
+  bg.drawImage(bodyCanvas, 0, 0);
+
+  // まず元の首（y=226付近）を上に延長した一時キャンバスから、1本だけの滑らかな可動首パーツを作る
+  const neck = document.createElement('canvas');
+  neck.width = W;
+  neck.height = 260;
+  const ng = neck.getContext('2d', { willReadFrequently: true });
+  ng.drawImage(bodyCanvas, 0, 0, W, 260, 0, 0, W, 260);
+  const nd = ng.getImageData(0, 0, W, 260);
+  const np = nd.data;
+
+  const neckRefY = 226;
+  // 頭部分と首以外の領域を消去
+  for (let y = 0; y < 260; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = (y * W + x) * 4;
+      if (x < 224 || x > 276 || y > 248) {
+        np[idx + 3] = 0;
+      } else if (y < 224 && y < chinCurveY(x) + 1) {
+        np[idx + 3] = 0;
+      }
+    }
+  }
+  // 首の上端を顎の奥まで丸く延長（y=188..226）
+  for (let y = 188; y < neckRefY; y++) {
+    const upRatio = (neckRefY - y) / (neckRefY - 188);
+    for (let x = 228; x <= 272; x++) {
+      const refIdx = (neckRefY * W + x) * 4;
+      const refA = np[refIdx + 3];
+      if (refA < 10) continue;
+      const dx = (x - 250) / 19;
+      const cap = 1 - dx * dx;
+      if (y < 196 && cap < (196 - y) / 8) continue;
+      const idx = (y * W + x) * 4;
+      const shade = 1 - 0.11 * Math.min(1, upRatio * 1.5);
+      np[idx] = Math.round(np[refIdx] * shade);
+      np[idx + 1] = Math.round(np[refIdx + 1] * shade * 0.96);
+      np[idx + 2] = Math.round(np[refIdx + 2] * shade * 0.96);
+      np[idx + 3] = refA;
+    }
+  }
+  // 首の下端（y=240..248）を鎖骨へ滑らかにフェード
+  for (let y = 240; y <= 248; y++) {
+    const t = 1 - (y - 240) / 8;
+    for (let x = 224; x <= 276; x++) {
+      const idx = (y * W + x) * 4;
+      np[idx + 3] = Math.round(np[idx + 3] * Math.max(0, t));
+    }
+  }
+  ng.putImageData(nd, 0, 0);
+
+  // 体キャンバス側から頭＋首（y < 242）を綺麗に消去（二重首・折れを完全に防止）
+  const bd = bg.getImageData(0, 0, W, 250);
+  const bp = bd.data;
+  for (let y = 0; y < 245; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = (y * W + x) * 4;
+      if (y < 238) {
+        bp[idx + 3] = 0;
+      } else if (x >= 224 && x <= 276) {
+        // y=238..244 の境界を首の下端とクロスフェードしてシームレスに接続
+        const t = (y - 238) / 6;
+        bp[idx + 3] = Math.round(bp[idx + 3] * t);
+      }
+    }
+  }
+  bg.putImageData(bd, 0, 0);
+
+  return { head, body, neck };
+}
+
+// コートから「マフラー奥側の青い内襟（首より奥に描くパーツ）」を分離する
+function splitCoatCollarBack(coatCanvas) {
+  const W = coatCanvas.width, H = coatCanvas.height;
+  const cg = coatCanvas.getContext('2d', { willReadFrequently: true });
+  const src = cg.getImageData(0, 0, W, 260);
+  const sp = src.data;
+
+  const backC = document.createElement('canvas');
+  backC.width = W;
+  backC.height = 260;
+  const bg = backC.getContext('2d');
+  const bd = bg.createImageData(W, 260);
+  const bp = bd.data;
+
+  // y=210..239, x=204..296 の範囲で、白いマフラー前面（高輝度かつ無彩色）より上にある青い内襟を奥レイヤーへ移動
+  for (let x = 204; x <= 296; x++) {
+    // 各列 x ごとに白いマフラー前面の上端（r,g,b > 205 の白布）を探す
+    let whiteTop = 239;
+    for (let y = 216; y <= 246; y++) {
+      const i = (y * W + x) * 4;
+      if (sp[i + 3] > 200 && sp[i] > 205 && sp[i + 1] > 200 && sp[i + 2] > 205) {
+        whiteTop = y - 1;
+        break;
+      }
+    }
+    for (let y = 210; y < whiteTop; y++) {
+      const i = (y * W + x) * 4;
+      if (sp[i + 3] < 10) continue;
+      // 青い内襟・縁取りピクセルを奥レイヤーにコピーし、コート前面からは消去
+      bp[i] = sp[i]; bp[i + 1] = sp[i + 1]; bp[i + 2] = sp[i + 2]; bp[i + 3] = sp[i + 3];
+      sp[i + 3] = 0;
+    }
+  }
+  cg.putImageData(src, 0, 0);
+  bg.putImageData(bd, 0, 0);
+  return backC;
+}
+
+// 生成した3x2口パーツシート（白背景JPG）から、外周の白だけを抜いた6つの高品質口パーツを抽出
+function extractMouthSheet(img) {
+  const cols = 3, rows = 2;
+  const cw = Math.floor(img.width / cols), ch = Math.floor(img.height / rows);
+  const names = ['smileOpen', 'surprise', 'smallOpen', 'angry', 'sad', 'jito'];
+  const result = {};
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const name = names[r * cols + c];
+      const cv0 = document.createElement('canvas');
+      cv0.width = cw; cv0.height = ch;
+      const g0 = cv0.getContext('2d', { willReadFrequently: true });
+      g0.drawImage(img, c * cw, r * ch, cw, ch, 0, 0, cw, ch);
+      const id = g0.getImageData(0, 0, cw, ch);
+      const p = id.data;
+      const seen = new Uint8Array(cw * ch);
+      const st = [];
+
+      // セルの四辺から純白〜ごく薄い白背景を flood-fill（口内の白い上歯は外周と非連結なので確実に残る）
+      const isBg = (i) => p[i] > 242 && p[i + 1] > 240 && p[i + 2] > 240;
+      for (let x = 0; x < cw; x++) { st.push(x, (ch - 1) * cw + x); }
+      for (let y = 0; y < ch; y++) { st.push(y * cw, y * cw + cw - 1); }
+      while (st.length) {
+        const idx = st.pop();
+        if (seen[idx]) continue;
+        const i = idx * 4;
+        if (!isBg(i)) continue;
+        seen[idx] = 1;
+        p[i + 3] = 0;
+        const x = idx % cw, y = (idx / cw) | 0;
+        if (x > 0) st.push(idx - 1);
+        if (x < cw - 1) st.push(idx + 1);
+        if (y > 0) st.push(idx - cw);
+        if (y < ch - 1) st.push(idx + cw);
+      }
+
+      // 外周に接する薄い肌色シャドウ・白フリンジを滑らかに半透明化（肌色に自然に溶け込む）
+      for (let y = 1; y < ch - 1; y++) {
+        for (let x = 1; x < cw - 1; x++) {
+          const idx = y * cw + x;
+          if (seen[idx]) continue;
+          const i = idx * 4;
+          const lum = (p[i] + p[i + 1] + p[i + 2]) / 3;
+          const sat = Math.max(p[i], p[i + 1], p[i + 2]) - Math.min(p[i], p[i + 1], p[i + 2]);
+          // 外周近くの明るく薄いピンク/白フリンジをソフトアルファ化
+          const nearBg = seen[idx - 1] || seen[idx + 1] || seen[idx - cw] || seen[idx + cw];
+          if (nearBg && lum > 215) {
+            p[i + 3] = Math.round(Math.max(0, (250 - lum) / 35) * 255);
+          } else if (lum > 236 && sat < 26) {
+            // 口の外側のうっすらした下唇影なども肌色に馴染ませる
+            let distBg = false;
+            for (let dy = -6; dy <= 6 && !distBg; dy += 2) {
+              for (let dx = -6; dx <= 6 && !distBg; dx += 2) {
+                const ny = y + dy, nx = x + dx;
+                if (ny >= 0 && ny < ch && nx >= 0 && nx < cw && seen[ny * cw + nx]) distBg = true;
+              }
+            }
+            if (distBg) p[i + 3] = Math.round(Math.max(0, (248 - lum) / 20) * 180);
+          }
+        }
+      }
+      g0.putImageData(id, 0, 0);
+
+      // コンテンツのバウンディングボックスで綺麗にトリミング
+      let x0 = cw, y0 = ch, x1 = -1, y1 = -1;
+      for (let y = 0; y < ch; y++) {
+        for (let x = 0; x < cw; x++) {
+          if (p[(y * cw + x) * 4 + 3] > 25) {
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+      }
+      const pad = 4;
+      x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+      x1 = Math.min(cw - 1, x1 + pad); y1 = Math.min(ch - 1, y1 + pad);
+      const tw = Math.max(1, x1 - x0 + 1), th = Math.max(1, y1 - y0 + 1);
+      const outC = document.createElement('canvas');
+      outC.width = tw; outC.height = th;
+      outC.getContext('2d').drawImage(cv0, x0, y0, tw, th, 0, 0, tw, th);
+      result[name] = { c: outC, w: tw, h: th };
+    }
+  }
+  return result;
+}
+
+// コート内側の黒い裏地（および真下の裾グレー裏地）だけを連結領域で正確に透過する
+function removeCoatInnerLining(coatCanvas) {
+  const W = coatCanvas.width, H = coatCanvas.height;
+  const cg = coatCanvas.getContext('2d', { willReadFrequently: true });
+  const img = cg.getImageData(0, 0, W, H);
+  const p = img.data;
+  const seen = new Uint8Array(W * H);
+
+  // 第1パス：中央 (250, 450) から無彩色の黒裏地のみを flood-fill（フードや紺ラインは絶対に抜かない）
+  const st = [450 * W + 250];
+  while (st.length) {
+    const idx = st.pop();
+    if (seen[idx]) continue;
+    const x = idx % W, y = (idx / W) | 0;
+    if (x < 176 || x > 322 || y < 270 || y > 662) continue;
+    const i = idx * 4;
+    if (p[i + 3] < 15) continue;
+    const r = p[i], g = p[i + 1], b = p[i + 2];
+    const maxC = Math.max(r, g, b);
+    // 無彩色の暗い裏地（青みが強い紺ライン b-r >= 18 や白ラインは境界として残す）
+    if (maxC >= 88 || (b - r) >= 18) continue;
+    seen[idx] = 1;
+    p[i + 3] = 0;
+    st.push(idx - 1, idx + 1, idx - W, idx + W);
+  }
+
+  // 第2パス：黒裏地の下にあるコート内側のグレー裾帯（x=180..313, y=645..712）を完全に除去（青い縦リボンは保護）
+  for (let y = 645; y <= 712; y++) {
+    for (let x = 180; x <= 313; x++) {
+      const idx = y * W + x;
+      const i = idx * 4;
+      if (p[i + 3] < 10) continue;
+      const r = p[i], g = p[i + 1], b = p[i + 2];
+      // 青い縦リボン（シアン系）だけは保護
+      if (b - r > 45 && b > 120) continue;
+      seen[idx] = 1;
+      p[i + 3] = 0;
+    }
+  }
+
+  // 抜いた領域の境界1pxを軽くアンチエイリアス馴染ませ
+  for (let y = 270; y <= 698; y++) {
+    for (let x = 176; x <= 322; x++) {
+      const idx = y * W + x;
+      if (seen[idx]) continue;
+      if (seen[idx - 1] || seen[idx + 1] || seen[idx - W] || seen[idx + W]) {
+        const i = idx * 4;
+        const maxC = Math.max(p[i], p[i + 1], p[i + 2]);
+        if (maxC < 120) p[i + 3] = Math.round(p[i + 3] * 0.45);
+      }
+    }
+  }
+
+  cg.putImageData(img, 0, 0);
+}
+
+// 目パーツから「白目＋まつ毛ベース」と「動く瞳（虹彩＋ハイライト）」を分離
+function buildEyeRig(eyeObj) {
+  const { c, x, y, w, h } = eyeObj;
+  const g0 = c.getContext('2d', { willReadFrequently: true });
+  const src = g0.getImageData(0, 0, w, h);
+  const sp = src.data;
+
+  const baseC = document.createElement('canvas');
+  baseC.width = w; baseC.height = h;
+  const bg = baseC.getContext('2d');
+  const bd = bg.createImageData(w, h);
+
+  const irisC = document.createElement('canvas');
+  irisC.width = w; irisC.height = h;
+  const ig = irisC.getContext('2d');
+  const id = ig.createImageData(w, h);
+
+  // 瞳の中心をシアン・ティール画素の重心から自動算出
+  let sumX = 0, sumY = 0, cnt = 0;
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const i = (py * w + px) * 4;
+      const r = sp[i], g = sp[i + 1], b = sp[i + 2], a = sp[i + 3];
+      if (a > 120 && (g - r > 22 || b - r > 25) && g > 70) {
+        sumX += px; sumY += py; cnt++;
+      }
+    }
+  }
+  const icx = cnt > 10 ? sumX / cnt : w * 0.5;
+  const icy = cnt > 10 ? sumY / cnt : h * 0.56;
+  const rx = 10.5, ry = 10.5;
+
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const i = (py * w + px) * 4;
+      const r = sp[i], g = sp[i + 1], b = sp[i + 2], a = sp[i + 3];
+      const dx = (px - icx) / rx, dy = (py - icy) / ry;
+      const dist = dx * dx + dy * dy;
+      const isTeal = (g - r > 18 || b - r > 22) && g > 55;
+      const isUpperLash = py < icy - 6.5 && (r + g + b) < 230;
+      const inIris = a > 30 && !isUpperLash && (isTeal || (dist < 0.72 && py >= icy - 6.2));
+
+      if (inIris) {
+        // 瞳レイヤーへ移す
+        id.data[i] = r; id.data[i + 1] = g; id.data[i + 2] = b; id.data[i + 3] = a;
+        // ベース側の瞳の跡は自然な白目色で埋める
+        bd.data[i] = 246; bd.data[i + 1] = 248; bd.data[i + 2] = 252; bd.data[i + 3] = a;
+      } else {
+        bd.data[i] = r; bd.data[i + 1] = g; bd.data[i + 2] = b; bd.data[i + 3] = a;
+      }
+    }
+  }
+  bg.putImageData(bd, 0, 0);
+  ig.putImageData(id, 0, 0);
+
+  return { ...eyeObj, baseC, irisC, icx, icy };
+}
+
+let P = {};
+async function init() {
+  const I = {};
+  for (const k in SRC) I[k] = await load(SRC[k]);
+
+  // 体・可動首・頭を分離（透過WebPをそのまま切り出すので劣化・フリンジなし）
+  const rawBody = crop(I.body, COL);
+  const split = splitHeadAndBody(rawBody);
+  P.body = split.body;
+  P.neck = split.neck;
+  P.head = split.head;
+
+  // 髪
+  P.hairB = crop(I.hairB, COL);
+  P.hairF = crop(I.hairF, { x: 0, y: 0, w: 500, h: 310 });
+
+  // コート（内側の黒い裏地を正確に抜き、さらにマフラー奥側の青い内襟を首の奥用に分離）
+  P.coat = crop(I.coat, COL);
+  removeCoatInnerLining(P.coat);
+  P.collarBack = splitCoatCollarBack(P.coat);
+
+  // 生成した表情別口パーツシートを透過抽出
+  P.mouths = extractMouthSheet(I.mouthSheet);
+
+  // 中の服と靴
+  P.outfit = crop(I.outfit, { x: 0, y: 0, w: 500, h: 720 });
+  P.shoes = crop(I.outfit, { x: 0, y: 900, w: 500, h: 225 });
+
+  // けもみみ（左右独立で切り出し）としっぽ（正面列 x=200..445 を欠けずに切り出し）
+  P.earL = { c: crop(I.et, { x: 135, y: 25, w: 100, h: 125 }), x: 135, y: 25, w: 100, h: 125, px: 205, py: 118 };
+  P.earR = { c: crop(I.et, { x: 265, y: 25, w: 100, h: 125 }), x: 265, y: 25, w: 100, h: 125, px: 295, py: 118 };
+  P.tail = { c: crop(I.et, { x: 200, y: 455, w: 245, h: 490 }), x: 200, y: 455, w: 245, h: 490 };
+
+  // 顔パーツ（正確な実測座標で切り出し）
+  const face = crop(I.face, { x: 0, y: 0, w: 500, h: 230 });
+  P.browL = cut(face, 196, 122, 44, 17);
+  P.browR = cut(face, 259, 122, 44, 17);
+  P.eyeL = buildEyeRig(cut(face, 197, 141, 44, 33));
+  P.eyeR = buildEyeRig(cut(face, 258, 141, 44, 33));
+  P.mouthOrig = cut(face, 236, 191, 28, 12); // 元の繊細な微笑み口を保持
+  P.faceRest = face; // 鼻と元のチーク斜線
+
   requestAnimationFrame(loop);
 }
 
-// ---------- 描画 ----------
-const cv=document.getElementById('cv'),g=cv.getContext('2d');
-let view={cx:250,cy:560,scale:1},viewT={cx:250,cy:560,scale:1};
-const VIEWS={full:{cx:250,cy:590,h:1220},bust:{cx:250,cy:250,h:560}};
-let viewMode='bust';
-const mouse={x:0,y:0},look={x:0,y:0};
-let blinkT=0,blinkV=1,nextBlink=2,micLevel=0;
-const opt=id=>document.getElementById(id).checked;
+// ---------- カメラ・入力・物理状態 ----------
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+const VIEWS = {
+  full: { cx: 250, cy: 575, h: 1180 },
+  bust: { cx: 250, cy: 295, h: 590 }
+};
+let viewMode = 'bust';
+const view = { cx: VIEWS.bust.cx, cy: VIEWS.bust.cy, h: VIEWS.bust.h };
+let userZoom = 1, panX = 0, panY = 0;
+let dragging = false, dragStart = null;
 
-function resize(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;cv.width=r.width*d;cv.height=r.height*d}
-addEventListener('resize',resize);
-cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();mouse.x=(e.clientX-r.left)/r.width*2-1;mouse.y=(e.clientY-r.top)/r.height*2-1});
-cv.addEventListener('pointerleave',()=>{mouse.x=0;mouse.y=0});
+const mouse = { x: 0, y: 0 }, look = { x: 0, y: 0 };
+let blinkT = 0, blinkV = 1, nextBlink = 2.2, micLevel = 0;
+let earTwitchL = 0, earTwitchR = 0, nextEarTwitch = 3.0;
 
-function drawAt(img,x=0,y=0){if(img)g.drawImage(img.c||img,x,y)}
-function eye(e,open,smile,dx,dy){
-  const cx=e.x+e.w/2,cy=e.y+e.h/2+2;
-  if(open<.12||smile>.6){ // 閉じ目／笑い目
-    g.save();g.strokeStyle='#26324a';g.lineWidth=2.4;g.lineCap='round';g.beginPath();
-    const up=smile>.6?-7*smile:3;g.moveTo(cx-15,cy);g.quadraticCurveTo(cx,cy+up,cx+15,cy);g.stroke();g.restore();return;}
-  g.save();g.beginPath();g.rect(e.x-4,e.y-4,e.w+8,e.h+8);g.clip();
-  g.translate(cx+dx,cy+dy);g.scale(1,Math.min(open,1.2)*(1-smile*.4));g.drawImage(e.c,-e.w/2,-e.h/2-2);g.restore();
+// 髪・しっぽ用の簡易バネ物理（遅れ揺れ）
+const phys = {
+  hairF: { x: 0, v: 0 },
+  hairB: { x: 0, v: 0 },
+  tail: { x: 0, v: 0 }
+};
+function stepSpring(s, targetVal, k, damp, dt) {
+  const acc = (targetVal - s.x) * k - s.v * damp;
+  s.v += acc * dt;
+  s.x += s.v * dt;
+  return s.x;
 }
-function brow(b,side){
-  const cx=b.x+b.w/2,cy=b.y+b.h/2;g.save();g.translate(cx,cy-cur.brow*5);
-  g.rotate(cur.browAng*.22*side);g.drawImage(b.c,-b.w/2,-b.h/2);g.restore();
+
+const opt = id => document.getElementById(id).checked;
+
+function resize() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * d));
+  cv.height = Math.max(1, Math.round(r.height * d));
 }
-function mouth(){
-  const open=Math.max(cur.mouthOpen,micLevel),f=cur.mouthForm,x=250,y=197;
-  g.save();g.lineCap='round';g.lineJoin='round';
-  if(open<.08){g.strokeStyle='#8a4a4a';g.lineWidth=1.8;g.beginPath();g.moveTo(x-7,y-f*2.5);g.quadraticCurveTo(x,y+f*4,x+7,y-f*2.5);g.stroke();}
-  else{const h=3+open*9,w=6+open*2;g.fillStyle='#a8484f';g.strokeStyle='#6b2e33';g.lineWidth=1.2;g.beginPath();
-    g.moveTo(x-w,y-f*2);g.quadraticCurveTo(x,y-2+f*1.5,x+w,y-f*2);g.quadraticCurveTo(x+w*.6,y+h,x,y+h);g.quadraticCurveTo(x-w*.6,y+h,x-w,y-f*2);
-    g.fill();g.stroke();g.fillStyle='#f08a96';g.beginPath();g.ellipse(x,y+h*.75,w*.5,h*.22,0,0,7);g.fill();}
+addEventListener('resize', resize);
+
+cv.addEventListener('pointermove', e => {
+  const r = cv.getBoundingClientRect();
+  mouse.x = Math.max(-1, Math.min(1, (e.clientX - r.left) / r.width * 2 - 1));
+  mouse.y = Math.max(-1, Math.min(1, (e.clientY - r.top) / r.height * 2 - 1));
+  if (dragging && dragStart) {
+    const scale = (view.h / userZoom) / r.height;
+    panX = dragStart.px - (e.clientX - dragStart.x) * scale;
+    panY = dragStart.py - (e.clientY - dragStart.y) * scale;
+  }
+});
+cv.addEventListener('pointerdown', e => {
+  dragging = true;
+  dragStart = { x: e.clientX, y: e.clientY, px: panX, py: panY };
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointerup', () => { dragging = false; dragStart = null; });
+cv.addEventListener('pointerleave', () => { if (!dragging) { mouse.x = 0; mouse.y = 0; } });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  userZoom = Math.max(0.65, Math.min(2.6, userZoom * (e.deltaY < 0 ? 1.1 : 0.91)));
+}, { passive: false });
+cv.addEventListener('dblclick', () => { userZoom = 1; panX = 0; panY = 0; });
+
+function drawAt(img, x = 0, y = 0) {
+  if (img) g.drawImage(img.c || img, x, y);
+}
+
+// ---------- 表情パーツ描画 ----------
+function drawEye(e, open, smile, ix, iy, isRight) {
+  const cx = e.x + e.w / 2, cy = e.y + e.h / 2 + 1;
+  const effOpen = Math.max(0, Math.min(1.2, open)) * (1 - smile * 0.45);
+
+  // 閉じ目・笑い目の繊細なまつ毛カーブ
+  if (open < 0.14 || smile > 0.58) {
+    const isSmile = smile > 0.58;
+    const arch = isSmile ? -7.5 * smile : 3.2;
+    const dir = isRight ? 1 : -1;
+    g.save();
+    g.strokeStyle = '#243146';
+    g.lineWidth = 2.6;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(cx - 14, cy + (isSmile ? 2 : -1));
+    g.quadraticCurveTo(cx, cy + arch, cx + 14, cy + (isSmile ? 2 : -1));
+    g.stroke();
+    // 目尻の繊細な跳ね
+    g.lineWidth = 1.7;
+    g.beginPath();
+    g.moveTo(cx + dir * 13, cy + (isSmile ? 1.5 : -1));
+    g.lineTo(cx + dir * 16.5, cy + (isSmile ? -1.5 : 0.5));
+    g.stroke();
+    g.restore();
+    return;
+  }
+
+  // 開き目：上まぶた基準で開閉し、白目の内側で瞳（虹彩）だけ視線追従する
+  const topY = e.y + 4;
+  const botY = e.y + e.h - 2;
+  const openH = (botY - topY) * Math.min(effOpen, 1.18);
+  const clipTop = botY - openH;
+
+  g.save();
+  g.beginPath();
+  g.rect(e.x - 4, clipTop - 3, e.w + 8, openH + 7);
+  g.clip();
+
+  // 1) 白目＋まつ毛ベース（開き具合に応じて軽く縦スケール）
+  const scaleY = Math.min(1.14, 0.25 + effOpen * 0.75);
+  g.save();
+  g.translate(cx, botY - 4);
+  g.scale(1, scaleY);
+  g.drawImage(e.baseC, -e.w / 2, -(botY - 4 - e.y));
+  g.restore();
+
+  // 2) 瞳（虹彩）：視線に合わせて独立移動（白目枠内に収まる範囲にクランプ）
+  const clampedIx = Math.max(-2.8, Math.min(2.8, ix));
+  const clampedIy = Math.max(-1.8, Math.min(1.8, iy));
+  g.save();
+  g.translate(cx + clampedIx, botY - 4 + clampedIy);
+  g.scale(1, Math.min(1.08, 0.45 + effOpen * 0.55));
+  g.drawImage(e.irisC, -e.w / 2, -(botY - 4 - e.y));
+  g.restore();
+
   g.restore();
 }
-function blush(){if(cur.blush<.02)return;g.save();g.globalAlpha=cur.blush*.55;
-  for(const x of [220,280]){const gr=g.createRadialGradient(x,180,1,x,180,14);gr.addColorStop(0,'#ff8fa3');gr.addColorStop(1,'rgba(255,143,163,0)');g.fillStyle=gr;g.fillRect(x-16,166,32,28)}
-  g.restore();}
 
-let last=performance.now(),t=0;
-function loop(now){
-  const dt=Math.min(.05,(now-last)/1000);last=now;t+=dt;
-  for(const k in cur)cur[k]+=(target[k]-cur[k])*Math.min(1,dt*9);
-  const f=opt('tFollow');look.x+=((f?mouse.x:0)-look.x)*dt*5;look.y+=((f?mouse.y:0)-look.y)*dt*5;
-  // まばたき
-  if(opt('tBlink')){nextBlink-=dt;if(nextBlink<0){blinkT=.16;nextBlink=2+Math.random()*3.5}}
-  if(blinkT>0){blinkT-=dt;blinkV=Math.abs(blinkT-.08)/.08}else blinkV=1;
-  const vt=VIEWS[viewMode];for(const k of['cx','cy'])view[k]+=(vt[k]-view[k])*dt*6;view.h=(view.h||vt.h)+(vt.h-(view.h||vt.h))*dt*6;
+function drawBrow(b, side) {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  g.save();
+  g.translate(cx, cy - cur.brow * 5.2);
+  g.rotate(cur.browAng * 0.22 * side);
+  g.drawImage(b.c, -b.w / 2, -b.h / 2);
+  g.restore();
+}
 
-  const W=cv.width,H=cv.height,s=H/view.h;
-  g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,W,H);
-  g.setTransform(s,0,0,s,W/2-view.cx*s,H/2-view.cy*s);
+function drawMouth() {
+  const open = Math.max(cur.mouthOpen, micLevel);
+  const f = cur.mouthForm;
+  const cx = 250, cy = 197.5;
 
-  const br=opt('tBreath')?Math.sin(t*1.6):0, sw=opt('tSway')?1:0;
-  const headA=look.x*.06+cur.headTilt*.14, headX=look.x*5, headY=look.y*3+br*1.2;
-  const body=()=>{g.translate(250,700);g.scale(1,1+br*.004);g.translate(-250,-700)};
+  // 通常に近い閉じ口は元絵の繊細な口をそのまま活かす
+  if (open < 0.06 && f >= -0.05 && P.mouthOrig) {
+    g.drawImage(P.mouthOrig.c, P.mouthOrig.x, P.mouthOrig.y);
+    return;
+  }
 
-  // 奥：後ろ髪・しっぽ
-  g.save();g.translate(250,230);g.rotate(headA*.6);g.translate(-250+headX*.6,-230+headY);
-  g.translate(250,120);g.transform(1,0,-headA*.5*sw+Math.sin(t*1.1)*.015*sw,1,0,0);g.translate(-250,-120);
-  drawAt(P.hairB);g.restore();
-  if(opt('tTail')){g.save();g.translate(250,560);g.rotate(Math.sin(t*1.7)*.12*sw);g.translate(-250,-560);drawAt(P.tail,200,420);g.restore();}
+  if (!P.mouths) return;
 
-  // 体
-  g.save();body();drawAt(P.body);drawAt(P.shoes,0,900);drawAt(P.outfit);if(opt('tCoat'))drawAt(P.coat);g.restore();
+  // 表情・パラメータに応じた生成口パーツを選択し、キャラの顔バランスに合う自然なサイズで描画
+  let m = null;
+  let targetW = 20, scaleY = 1, offsetY = 0;
 
-  // 頭
-  g.save();g.translate(250,235);g.rotate(headA);g.translate(-250+headX,-235+headY);
-  g.save();g.beginPath();g.ellipse(250,140,62,82,0,0,7);g.fillStyle=skin;g.globalAlpha=0;g.fill();g.restore();
-  drawAt(P.face);blush();
-  const ex=look.x*3,ey=look.y*2;
-  eye(P.eyeL,cur.eyeL*blinkV,cur.smileEye,ex,ey);eye(P.eyeR,cur.eyeR*blinkV,cur.smileEye,ex,ey);
-  brow(P.browL,1);brow(P.browR,-1);mouth();
-  g.save();g.translate(250,40);g.transform(1,0,Math.sin(t*1.3)*.02*sw-headA*.2*sw,1,0,0);g.translate(-250,-40);drawAt(P.hairF);g.restore();
-  if(opt('tEars')){g.save();const ea=Math.sin(t*.9)>.97?.08:0;g.translate(250,90);g.rotate(ea);g.translate(-250,-90);drawAt(P.ears);g.restore();}
+  if (open < 0.08) {
+    // 閉じ口系：悲しい / ジト目・むすっ
+    if (f < -0.55) {
+      m = P.mouths.sad;
+      targetW = 19;
+      offsetY = 0.5;
+    } else {
+      m = P.mouths.jito;
+      targetW = 16;
+      offsetY = 0.5;
+    }
+  } else if (f < -0.45) {
+    // 怒り・不機嫌な開口
+    m = P.mouths.angry;
+    targetW = 20 + open * 3;
+    scaleY = 0.72 + open * 0.45;
+    offsetY = 1.0;
+  } else if (open > 0.72 && Math.abs(f) < 0.35) {
+    // 驚きの丸い開口
+    m = P.mouths.surprise;
+    targetW = 15 + open * 3;
+    scaleY = 0.78 + open * 0.32;
+    offsetY = 2.0;
+  } else if (open < 0.36) {
+    // 小さな微笑み開口（ウインク・照れ・軽い口パク）
+    m = P.mouths.smallOpen;
+    targetW = 19 + open * 4;
+    scaleY = 0.65 + open * 1.15;
+    offsetY = 1.0;
+  } else {
+    // 笑顔の明るい開口（笑顔・大きめの口パク）
+    m = P.mouths.smileOpen;
+    targetW = 21 + open * 4;
+    scaleY = 0.58 + open * 0.62;
+    offsetY = 1.8;
+  }
+
+  if (!m) return;
+  const dw = targetW;
+  const dh = (m.h / m.w) * dw * scaleY;
+  g.save();
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(m.c, cx - dw / 2, cy - dh * 0.42 + offsetY, dw, dh);
+  g.restore();
+}
+
+function drawBlush() {
+  if (cur.blush < 0.02) return;
+  g.save();
+  g.globalAlpha = cur.blush * 0.52;
+  for (const x of [219, 281]) {
+    const gr = g.createRadialGradient(x, 178, 1, x, 178, 15);
+    gr.addColorStop(0, '#ff859d');
+    gr.addColorStop(1, 'rgba(255,133,157,0)');
+    g.fillStyle = gr;
+    g.fillRect(x - 16, 163, 32, 30);
+  }
+  g.restore();
+}
+
+// ---------- メインアニメーションループ ----------
+let last = performance.now(), t = 0;
+
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  t += dt;
+
+  // 表情パラメータの補間
+  const lerpK = Math.min(1, dt * 10);
+  for (const k in cur) cur[k] += (target[k] - cur[k]) * lerpK;
+
+  // 視線・マウス追従の補間
+  const followOn = opt('tFollow');
+  const tx = followOn ? mouse.x : 0;
+  const ty = followOn ? mouse.y : 0;
+  look.x += (tx - look.x) * Math.min(1, dt * 6);
+  look.y += (ty - look.y) * Math.min(1, dt * 6);
+
+  // 自動まばたき
+  if (opt('tBlink')) {
+    nextBlink -= dt;
+    if (nextBlink <= 0) {
+      blinkT = 0.15;
+      nextBlink = 2.2 + Math.random() * 3.4;
+    }
+  }
+  if (blinkT > 0) {
+    blinkT -= dt;
+    blinkV = Math.abs(blinkT - 0.075) / 0.075;
+  } else {
+    blinkV = 1;
+  }
+
+  // けもみみのランダムなピクピク動き
+  if (opt('tSway') && opt('tEars')) {
+    nextEarTwitch -= dt;
+    if (nextEarTwitch <= 0) {
+      if (Math.random() < 0.5) earTwitchL = 1; else earTwitchR = 1;
+      nextEarTwitch = 2.8 + Math.random() * 4.5;
+    }
+  }
+  earTwitchL = Math.max(0, earTwitchL - dt * 5.5);
+  earTwitchR = Math.max(0, earTwitchR - dt * 5.5);
+
+  // カメラ補間
+  const vt = VIEWS[viewMode];
+  const camK = Math.min(1, dt * 7);
+  view.cx += (vt.cx - view.cx) * camK;
+  view.cy += (vt.cy - view.cy) * camK;
+  view.h += (vt.h - view.h) * camK;
+
+  const W = cv.width, H = cv.height;
+  const effH = view.h / userZoom;
+  const s = H / effH;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.setTransform(s, 0, 0, s, W / 2 - (view.cx + panX) * s, H / 2 - (view.cy + panY) * s);
+
+  // 呼吸・揺れ・頭部と体の連動計算
+  const breath = opt('tBreath') ? Math.sin(t * 1.75) : 0;
+  const swayOn = opt('tSway') ? 1 : 0;
+
+  // 体のわずかな追従と呼吸
+  const bodyAngle = look.x * 0.015 + cur.headTilt * 0.024;
+  const bodyX = look.x * 1.8;
+  const bodyY = breath * 1.3;
+
+  // 頭（首ピボット 250, 224 基準）の回転・移動（首から離れて浮かないよう移動量を首可動域内に抑制）
+  const headAngle = look.x * 0.055 + cur.headTilt * 0.155;
+  const headX = look.x * 3.0 + bodyX;
+  const headY = look.y * 2.0 + bodyY;
+
+  // 髪・しっぽのバネ物理更新（頭の動きに遅れて揺れる）
+  const hairFSkew = stepSpring(phys.hairF, -headAngle * 0.28 + Math.sin(t * 1.35) * 0.018, 42, 6.2, dt) * swayOn;
+  const hairBSkew = stepSpring(phys.hairB, -headAngle * 0.55 + Math.sin(t * 1.05 + 0.7) * 0.022, 28, 4.8, dt) * swayOn;
+  const tailSwing = stepSpring(phys.tail, -bodyAngle * 1.5 + Math.sin(t * 1.65) * 0.085 + Math.sin(t * 0.75) * 0.03, 18, 3.6, dt) * swayOn;
+
+  // 1) 最奥：しっぽ（付け根ピボット 245, 515）
+  if (opt('tTail') && P.tail) {
+    g.save();
+    g.translate(245 + bodyX, 515 + bodyY);
+    g.rotate(tailSwing);
+    g.translate(-245, -515);
+    drawAt(P.tail, P.tail.x, P.tail.y);
+    g.restore();
+  }
+
+  // 2) 奥：後ろ髪（頭の動きに追従＋奥側パララックス＋物理揺れ）
+  g.save();
+  g.translate(250 + headX * 0.75, 224 + headY * 0.9);
+  g.rotate(headAngle * 0.78);
+  g.translate(-250, -224);
+  g.translate(250, 110);
+  g.transform(1, 0, hairBSkew, 1, -look.x * 2.5, 0);
+  g.translate(-250, -110);
+  drawAt(P.hairB);
+  g.restore();
+
+  // 3) 体（マフラー奥側の青い内襟 → 体＋可動首 → 靴・中の服 → コート前面・白いマフラー）
+  g.save();
+  g.translate(250, 820);
+  g.rotate(bodyAngle);
+  g.scale(1 + breath * 0.0025, 1 + breath * 0.0045);
+  g.translate(-250 + bodyX, -820 + bodyY);
+
+  // 3a) マフラー奥側の青い内襟（首より「奥」に描くことで首が隠れて浮く現象を完全に解消）
+  if (opt('tCoat') && P.collarBack) drawAt(P.collarBack);
+
+  // 3b) 体と靴
+  drawAt(P.body);
+  drawAt(P.shoes, 0, 900);
+
+  // 3c) 可動首（鎖骨 y=244 を固定支点にし、上端が頭ピボット y=224 に1pxもズレず一致するせん断変形）
+  if (P.neck) {
+    const neckBaseY = 244;
+    const neckLen = neckBaseY - 224; // 20px
+    const relHeadX = headX - bodyX;
+    const relHeadY = headY - bodyY;
+    const skewX = -(relHeadX / neckLen) - (headAngle - bodyAngle) * 0.22;
+    const scaleY = Math.max(0.85, Math.min(1.18, (neckLen - relHeadY) / neckLen));
+    g.save();
+    g.translate(250, neckBaseY);
+    g.transform(1, 0, skewX, scaleY, 0, 0);
+    g.translate(-250, -neckBaseY);
+    drawAt(P.neck);
+    g.restore();
+  }
+
+  // 3d) 中の服とコート前面（白いマフラー前面が首の手前に自然に来る）
+  drawAt(P.outfit);
+  if (opt('tCoat')) drawAt(P.coat);
+  g.restore();
+
+  // 4) 頭グループ（首ピボット 250, 224 で顔の輪郭・目・眉・口・前髪・けもみみが一体で動く！）
+  g.save();
+  g.translate(250 + headX, 224 + headY);
+  g.rotate(headAngle);
+  g.translate(-250, -224);
+
+  // 4a) 頭の輪郭（bodyから分離した素体ヘッド）
+  drawAt(P.head);
+
+  // 4b) 顔パーツ（頭より少し前方の立体視差で擬似3Dの向きを表現）
+  g.save();
+  const facePx = look.x * 4.2;
+  const facePy = look.y * 2.8;
+  g.translate(facePx, facePy);
+  drawAt(P.faceRest);
+  drawBlush();
+  const ix = look.x * 3.8, iy = look.y * 2.4;
+  if (P.eyeL) drawEye(P.eyeL, cur.eyeL * blinkV, cur.smileEye, ix, iy, false);
+  if (P.eyeR) drawEye(P.eyeR, cur.eyeR * blinkV, cur.smileEye, ix, iy, true);
+  if (P.browL) drawBrow(P.browL, 1);
+  if (P.browR) drawBrow(P.browR, -1);
+  drawMouth();
+  g.restore();
+
+  // 4c) 前髪・横髪（わずかな前方視差＋物理揺れ）
+  g.save();
+  g.translate(250 + look.x * 2.0, 52 + look.y * 1.2);
+  g.transform(1, 0, hairFSkew, 1, 0, 0);
+  g.translate(-250, -52);
+  drawAt(P.hairF);
+  g.restore();
+
+  // 4d) けもみみ（左右独立・表情連動・ピクピク動き）
+  if (opt('tEars') && P.earL && P.earR) {
+    // 表情に応じた耳の角度（悲しい・照れで少し伏せ、驚きでピンと立つ）
+    const exprEar = -Math.max(0, -cur.browAng) * 0.08 + Math.max(0, cur.brow) * 0.04;
+    const swayEar = Math.sin(t * 1.5) * 0.015 * swayOn;
+    const twL = Math.sin(earTwitchL * Math.PI) * 0.14;
+    const twR = Math.sin(earTwitchR * Math.PI) * 0.14;
+
+    // 左耳
+    g.save();
+    g.translate(P.earL.px - look.x * 1.2, P.earL.py - look.y * 0.8);
+    g.rotate(-exprEar - swayEar - twL);
+    g.translate(-P.earL.px, -P.earL.py);
+    drawAt(P.earL, P.earL.x, P.earL.y);
+    g.restore();
+
+    // 右耳
+    g.save();
+    g.translate(P.earR.px - look.x * 1.2, P.earR.py - look.y * 0.8);
+    g.rotate(exprEar + swayEar + twR);
+    g.translate(-P.earR.px, -P.earR.py);
+    drawAt(P.earR, P.earR.x, P.earR.y);
+    g.restore();
+  }
+
   g.restore();
   requestAnimationFrame(loop);
 }
 
 // ---------- UI ----------
-const ICON={
- normal:'<circle cx="13" cy="16" r="2.4"/><circle cx="27" cy="16" r="2.4"/><path d="M15 27h10"/>',
- smile:'<path d="M10 17q3-4 6 0M24 17q3-4 6 0M13 25q7 7 14 0"/>',
- angry:'<path d="M9 11l8 4M31 11l-8 4"/><circle cx="14" cy="19" r="2"/><circle cx="26" cy="19" r="2"/><path d="M14 29q6-5 12 0"/>',
- sad:'<path d="M10 13l7-3M30 13l-7-3"/><circle cx="14" cy="18" r="2"/><circle cx="26" cy="18" r="2"/><path d="M14 29q6-5 12 0"/>',
- surprise:'<circle cx="13" cy="16" r="3.2"/><circle cx="27" cy="16" r="3.2"/><ellipse cx="20" cy="28" rx="3" ry="4"/>',
- jito:'<path d="M9 16h8M23 16h8"/><path d="M11 18h4M25 18h4M15 28h10"/>',
- wink:'<circle cx="13" cy="16" r="2.4"/><path d="M24 17q3-4 6 0M13 25q7 6 14 0"/>',
- shy:'<path d="M10 16q3 2 6 0M24 16q3 2 6 0M15 26q5 3 10 0"/><path d="M8 21l3-2M10 23l3-2M27 21l3-2M29 23l3-2" stroke="#f2622e"/>'};
-const pads=document.getElementById('pads');
-EXPR.forEach((e,i)=>{const b=document.createElement('button');b.className='pad';b.setAttribute('aria-pressed',i===0);
-  b.innerHTML=`<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="20" cy="20" r="17" stroke-opacity=".35"/>${ICON[e.id]}</svg>${e.name}<kbd>${i+1}</kbd>`;
-  b.onclick=()=>setExpr(i);pads.appendChild(b)});
-const sl=document.getElementById('sliders'),inputs={};
-PARAMS.forEach(([k,n,mi,ma,d])=>{const r=document.createElement('label');r.className='row';
-  r.innerHTML=`<span>${n}</span><input type="range" min="${mi}" max="${ma}" step="0.01" value="${d}"><output>${d.toFixed(2)}</output>`;
-  const inp=r.querySelector('input'),o=r.querySelector('output');
-  inp.oninput=()=>{target[k]=+inp.value;o.textContent=(+inp.value).toFixed(2);markPad(-1)};inputs[k]={inp,o};sl.appendChild(r)});
-function markPad(i){[...pads.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i))}
-function setExpr(i){Object.assign(target,DEF,EXPR[i].v);for(const k in inputs){inputs[k].inp.value=target[k];inputs[k].o.textContent=target[k].toFixed(2)}markPad(i)}
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'&&e.target.type==='range')return;const n=+e.key;if(n>=1&&n<=EXPR.length)setExpr(n-1)});
-document.getElementById('bReset').onclick=()=>setExpr(0);
-document.getElementById('zBust').onclick=()=>viewMode='bust';
-document.getElementById('zFull').onclick=()=>viewMode='full';
-document.getElementById('tChroma').onchange=e=>document.getElementById('stage').classList.toggle('chroma',e.target.checked);
-document.getElementById('bShot').onclick=()=>{const a=document.createElement('a');a.download='live2d_test.png';a.href=cv.toDataURL('image/png');a.click()};
-document.getElementById('bMic').onclick=async e=>{
-  const b=e.currentTarget;if(b.classList.contains('on')){location.reload();return}
-  try{const s=await navigator.mediaDevices.getUserMedia({audio:true}),ac=new AudioContext(),an=ac.createAnalyser();
-    ac.createMediaStreamSource(s).connect(an);const buf=new Uint8Array(an.fftSize);b.classList.add('on');b.textContent='口パク中（押すと停止）';
-    (function tick(){an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));micLevel=Math.min(1,Math.max(0,(m-6)/40));requestAnimationFrame(tick)})();
-  }catch(err){b.textContent='マイクが使えません';}
+const ICON = {
+  normal: '<circle cx="13" cy="16" r="2.4"/><circle cx="27" cy="16" r="2.4"/><path d="M15 27h10"/>',
+  smile: '<path d="M10 17q3-4 6 0M24 17q3-4 6 0M13 25q7 7 14 0"/>',
+  angry: '<path d="M9 11l8 4M31 11l-8 4"/><circle cx="14" cy="19" r="2"/><circle cx="26" cy="19" r="2"/><path d="M14 29q6-5 12 0"/>',
+  sad: '<path d="M10 13l7-3M30 13l-7-3"/><circle cx="14" cy="18" r="2"/><circle cx="26" cy="18" r="2"/><path d="M14 29q6-5 12 0"/>',
+  surprise: '<circle cx="13" cy="16" r="3.2"/><circle cx="27" cy="16" r="3.2"/><ellipse cx="20" cy="28" rx="3" ry="4"/>',
+  jito: '<path d="M9 16h8M23 16h8"/><path d="M11 18h4M25 18h4M15 28h10"/>',
+  wink: '<circle cx="13" cy="16" r="2.4"/><path d="M24 17q3-4 6 0M13 25q7 6 14 0"/>',
+  shy: '<path d="M10 16q3 2 6 0M24 16q3 2 6 0M15 26q5 3 10 0"/><path d="M8 21l3-2M10 23l3-2M27 21l3-2M29 23l3-2" stroke="#f2622e"/>'
 };
+
+const pads = document.getElementById('pads');
+EXPR.forEach((e, i) => {
+  const b = document.createElement('button');
+  b.className = 'pad';
+  b.setAttribute('aria-pressed', i === 0);
+  b.innerHTML = `<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="20" cy="20" r="17" stroke-opacity=".35"/>${ICON[e.id]}</svg>${e.name}<kbd>${i + 1}</kbd>`;
+  b.onclick = () => setExpr(i);
+  pads.appendChild(b);
+});
+
+const sl = document.getElementById('sliders'), inputs = {};
+PARAMS.forEach(([k, n, mi, ma, d]) => {
+  const r = document.createElement('label');
+  r.className = 'row';
+  r.innerHTML = `<span>${n}</span><input type="range" min="${mi}" max="${ma}" step="0.01" value="${d}"><output>${d.toFixed(2)}</output>`;
+  const inp = r.querySelector('input'), o = r.querySelector('output');
+  inp.oninput = () => { target[k] = +inp.value; o.textContent = (+inp.value).toFixed(2); markPad(-1); };
+  inputs[k] = { inp, o };
+  sl.appendChild(r);
+});
+
+function markPad(i) {
+  [...pads.children].forEach((b, j) => b.setAttribute('aria-pressed', j === i));
+}
+
+function setExpr(i) {
+  Object.assign(target, DEF, EXPR[i].v);
+  for (const k in inputs) {
+    inputs[k].inp.value = target[k];
+    inputs[k].o.textContent = target[k].toFixed(2);
+  }
+  markPad(i);
+}
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type === 'range') return;
+  const n = +e.key;
+  if (n >= 1 && n <= EXPR.length) setExpr(n - 1);
+});
+
+const zBust = document.getElementById('zBust'), zFull = document.getElementById('zFull');
+function setViewMode(m) {
+  viewMode = m;
+  userZoom = 1; panX = 0; panY = 0;
+  zBust.classList.toggle('active', m === 'bust');
+  zFull.classList.toggle('active', m === 'full');
+}
+zBust.onclick = () => setViewMode('bust');
+zFull.onclick = () => setViewMode('full');
+
+document.getElementById('bReset').onclick = () => setExpr(0);
+document.getElementById('tChroma').onchange = e => document.getElementById('stage').classList.toggle('chroma', e.target.checked);
+document.getElementById('bShot').onclick = () => {
+  const a = document.createElement('a');
+  a.download = 'live2d_test.png';
+  a.href = cv.toDataURL('image/png');
+  a.click();
+};
+
+// マイクで口パク（停止もリロード不要できれいにトグル）
+let micStream = null, micCtx = null;
+document.getElementById('bMic').onclick = async e => {
+  const b = e.currentTarget;
+  if (micStream) {
+    micStream.getTracks().forEach(tr => tr.stop());
+    if (micCtx) micCtx.close();
+    micStream = null; micCtx = null; micLevel = 0;
+    b.classList.remove('on');
+    b.textContent = 'マイクで口パク';
+    return;
+  }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micCtx = new AudioContext();
+    const an = micCtx.createAnalyser();
+    micCtx.createMediaStreamSource(micStream).connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    b.classList.add('on');
+    b.textContent = '口パク中（押すと停止）';
+    (function tick() {
+      if (!micStream) return;
+      an.getByteTimeDomainData(buf);
+      let m = 0;
+      for (const v of buf) m = Math.max(m, Math.abs(v - 128));
+      micLevel = Math.min(1, Math.max(0, (m - 6) / 38));
+      requestAnimationFrame(tick);
+    })();
+  } catch (err) {
+    b.textContent = 'マイクが使えません';
+  }
+};
+
+// URLクエリによるデバッグ・テスト用初期状態（通常利用時は何もしない）
+const qp = new URLSearchParams(location.search);
+if (qp.get('view') === 'full') { setViewMode('full'); Object.assign(view, VIEWS.full); }
+if (qp.has('expr')) { const idx = +qp.get('expr'); if (idx >= 0 && idx < EXPR.length) setExpr(idx); }
+if (qp.has('tilt')) { target.headTilt = cur.headTilt = +qp.get('tilt'); inputs.headTilt.inp.value = target.headTilt; inputs.headTilt.o.textContent = target.headTilt.toFixed(2); }
+if (qp.has('lookX')) { mouse.x = look.x = +qp.get('lookX'); }
+if (qp.has('lookY')) { mouse.y = look.y = +qp.get('lookY'); }
+if (qp.get('coat') === '0') { document.getElementById('tCoat').checked = false; }
+
 resize();
-init().catch(e=>{document.querySelector('.hint').textContent='画像を読み込めませんでした。start.bat から開いてください（'+e+'）'});
+init().catch(e => {
+  document.querySelector('.hint').textContent = '画像を読み込めませんでした。start.bat から開いてください（' + e + '）';
+});
 </script>
 </body>
 </html>
