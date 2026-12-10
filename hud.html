@@ -42,6 +42,7 @@ body.toast-only .surface, body.toast-only .panel{display:none}
 .btn.danger:hover{background:#e04848;color:#fff}
 .expr-btn{width:28px;height:28px;padding:0;font-size:12px}
 .expr-btn.auto{box-shadow:inset 0 0 0 2px var(--ice)}
+.act-btn{padding:4px 9px;font-size:11px}
 .note{font-size:10px;color:#9fb3c6;background:rgba(21,29,43,.85);border-radius:6px;padding:1px 7px}
 
 .toast{
@@ -59,21 +60,28 @@ body.toast-only .toast{top:2px !important}
 <div class="toast" id="toast"></div>
 <div class="panel" id="panel">
   <div class="bar" id="exprBar"></div>
+  <div class="bar" id="actBar"></div>
   <div class="bar">
     <button class="btn" id="bMic" title="マイク口パク (Ctrl+Shift+M)">マイク</button>
-    <button class="btn on" id="bVx" title="マイク使用中、笑い声で笑顔・驚きの声で驚き顔に自動で切り替え">声で表情</button>
+    <button class="btn on" id="bVx" title="マイク使用中、笑い声で笑顔・驚きの声で驚き＋手ぶりに自動で切り替え">声で表情</button>
     <button class="btn on" id="bFx" title="涙・汗・ハートなどの演出 ON/OFF">演出</button>
-    <button class="btn" id="bView" title="アップ / 全体切替">全体</button>
+    <button class="btn" id="bView" title="表示サイズ切替（全身 → 下半身 → アップ）">全身</button>
     <button class="btn" id="bSmall" title="小さく（キャラの上でホイールでも可）">－</button>
     <button class="btn" id="bBig" title="大きく（キャラの上でホイールでも可）">＋</button>
     <button class="btn" id="bLock" title="クリック透過ロック (Ctrl+Shift+L)">ロック</button>
     <button class="btn danger" id="bQuit" title="オーバーレイを終了">×</button>
   </div>
-  <div class="note">キャラをドラッグで移動 ・ この表示は配信に映りません</div>
+  <div class="note">キャラをドラッグで移動 ・ ホイールで拡大縮小 ・ この表示は配信に映りません</div>
 </div>
 <script>
 const api = window.overlayAPI;
 const EXPR = [['通', '通常'], ['笑', '笑顔'], ['怒', '怒り'], ['悲', '悲しい'], ['驚', '驚き'], ['ジ', 'ジト目'], ['ウ', 'ウインク'], ['照', '照れ']];
+const MOTIONS = [
+  ['wave', '👋 手を振る', '片手を振って挨拶 (Ctrl+Shift+9)'],
+  ['surprise', '😲 びっくり', '驚いた時の手ぶりと飛び跳ね'],
+  ['cheer', '🙌 やったー', '両手を振って喜ぶ (Ctrl+Shift+0)'],
+  ['nod', '🙇 お辞儀', 'ぺこりとお辞儀・うなずき']
+];
 const cmd = (type, value) => api && api.send('hud-cmd', { type, value });
 
 const exprBar = document.getElementById('exprBar');
@@ -84,6 +92,17 @@ const exprBtns = EXPR.map(([label, name], i) => {
   b.title = `${name} (Ctrl+Shift+${i + 1})`;
   b.onclick = () => cmd('expr', i);
   exprBar.appendChild(b);
+  return b;
+});
+const actBar = document.getElementById('actBar');
+const actBtns = MOTIONS.map(([id, label, tip]) => {
+  const b = document.createElement('button');
+  b.className = 'btn act-btn';
+  b.textContent = label;
+  b.title = tip;
+  b.dataset.id = id;
+  b.onclick = () => cmd('motion', id);
+  actBar.appendChild(b);
   return b;
 });
 const bMic = document.getElementById('bMic'), bFx = document.getElementById('bFx'), bView = document.getElementById('bView');
@@ -127,14 +146,18 @@ function applyState(s) {
   if (!s) return;
   exprBtns.forEach((b, j) => {
     b.classList.toggle('on', j === s.expr);
-    b.classList.toggle('auto', s.auto === j && j !== s.expr); // 声で一時的に切り替わっている表情
+    b.classList.toggle('auto', s.auto === j && j !== s.expr); // 声やモーションで一時的に切り替わっている表情
+  });
+  actBtns.forEach(b => {
+    b.classList.toggle('on', b.dataset.id === s.motion);
   });
   bVx.classList.toggle('on', !!s.voiceExpr);
   bMic.classList.toggle('warn', !!s.mic);
   bMic.textContent = s.mic ? (s.speaking ? '口パク中 ●' : '口パク中') : 'マイク';
   bFx.classList.toggle('on', !!s.fx);
-  bView.textContent = s.view === 'bust' ? '全体' : 'アップ';
-  bView.classList.toggle('on', s.view === 'full');
+  const vLabel = s.view === 'full' ? '全身' : (s.view === 'lower' ? '下半身' : 'アップ');
+  bView.textContent = vLabel;
+  bView.classList.toggle('on', s.view === 'full' || s.view === 'lower');
 }
 
 // 窓の中でのパネル位置（メインプロセスから）
@@ -143,7 +166,7 @@ const toastEl = document.getElementById('toast');
 function applyLayout(l) {
   document.body.classList.toggle('toast-only', l.mode === 'toast');
   if (l.mode !== 'full') return;
-  const ph = panel.offsetHeight || 96;
+  const ph = panel.offsetHeight || 130;
   const top = Math.max(4, l.panelBottom - ph);
   panel.style.top = top + 'px';
   toastEl.style.top = Math.max(2, top - 32) + 'px';

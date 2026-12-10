@@ -20,10 +20,14 @@ html,body{margin:0;width:100%;height:100%;background:transparent !important;over
 <canvas id="cv"></canvas>
 
 <script>
-// ---------- パーツ定義（assets/v2：1752x2336 の高画質レイヤー。tools/build_assets.py で生成） ----------
+// ---------- パーツ定義（assets/v2：1752x4820 の全身＋可動腕レイヤー。tools/build_assets.py で生成） ----------
 const PART_DIR = 'assets/v2/';
 const IMG_KEYS = [
-  'hairBack', 'neck', 'outfit', 'head', 'bangs', 'sideL', 'sideR', 'earL', 'earR', 'browL', 'browR',
+  'tail', 'hairBack', 'outfitBack', 'legL', 'legR', 'neck', 'outfit', 'outfitCap',
+  'armIdleL', 'armIdleR',
+  'armUpperL', 'armForeL', 'handOpenL', 'cuffLipL',
+  'armUpperR', 'armForeR', 'handOpenR', 'cuffLipR',
+  'head', 'bangs', 'sideL', 'sideR', 'earL', 'earR', 'browL', 'browR',
   'eyeLSclera', 'eyeLIris', 'eyeLLash', 'eyeRSclera', 'eyeRIris', 'eyeRLash',
   'mOrig', 'mClosedSmile', 'mOpenSmile', 'mTeethSmile', 'mRound', 'mA', 'mI', 'mU', 'mE', 'mO',
   'fxTears', 'fxSweat', 'fxAnger', 'fxSparkle', 'fxHearts', 'fxBlush'
@@ -61,12 +65,14 @@ async function init() {
     const base = k.replace(/(Sclera|Iris|Lash)$/, '');
     P[k] = { img: imgs[i], ...(meta[k] || meta[base]) };
   });
+  P.armJointL = meta.armJointL;
+  P.armJointR = meta.armJointR;
   for (const side of ['eyeL', 'eyeR']) {
     const m = meta[side];
     const off = document.createElement('canvas'); off.width = m.w; off.height = m.h;
     P[side] = { ...m, sclera: P[side + 'Sclera'].img, iris: P[side + 'Iris'].img, lash: P[side + 'Lash'].img, off, og: off.getContext('2d') };
   }
-  splitCollar();
+  if (!P.outfitBack) splitCollar();
   requestAnimationFrame(loop);
 }
 
@@ -115,23 +121,63 @@ function splitCollar() {
 
 // ---------- オーバーレイ状態・描画 ----------
 const cv = document.getElementById('cv'), g = cv.getContext('2d', { willReadFrequently: true });
-// 元キャンバス（1752x2336）上のカメラ位置
-// 幅（w）と上端（top）で決めるカメラ。窓が縦に長くなっても頭の大きさは変わらず、体が下まで見える
-// （bust の w・top は main.js の FULL_RATIO と対応）
+// 元キャンバス（1752x4820）上のカメラ位置（Electron 実行時は main.js の VIEW_W=1752, VIEW_TOP=180 と対応）
 const VIEWS = {
-  bust: { cx: 876, top: 200, w: 1752 },  // 横幅＝キャラ全体（左右の髪・袖まで見切れない）
-  full: { cx: 876, top: 0, w: 1852 }
+  full:  { cx: 876, top: 180, w: 1752, h: 4630 }, // 全身（耳先〜ブーツ下端）
+  lower: { cx: 876, top: 180, w: 1752, h: 3780 }, // 下半身（耳先〜スカート・しっぽ・膝下）
+  bust:  { cx: 876, top: 180, w: 1752, h: 2050 }  // バストアップ
 };
-let viewMode = 'bust', isLocked = false;
-const view = { ...VIEWS.bust };
+let viewMode = 'full', isLocked = false;
+const view = { ...VIEWS.full };
 const mouse = { x: 0, y: 0 }, look = { x: 0, y: 0 };
 let blinkT = 0, blinkV = 1, nextBlink = 2.2;
 // マイク：voiceOpen = 声の大きさから決めた口の開き（0〜1、声と判定したときだけ）、speaking = 声と判定中
 let voiceOpen = 0, voiceOpenSm = 0, speaking = false, micVowel = 'a';
 let earTwitchL = 0, earTwitchR = 0, nextEarTwitch = 3.0;
 const phys = {
-  hairB: { x: 0, v: 0 }, bangs: { x: 0, v: 0 }, sideL: { x: 0, v: 0 }, sideR: { x: 0, v: 0 }
+  hairB: { x: 0, v: 0 }, bangs: { x: 0, v: 0 }, sideL: { x: 0, v: 0 }, sideR: { x: 0, v: 0 },
+  tail: { x: 0, v: 0 }, idleL: { x: 0, v: 0 }, idleR: { x: 0, v: 0 },
+  raiseL: { x: 0, v: 0 }, raiseR: { x: 0, v: 0 },
+  shL: { x: -0.32, v: 0 }, elL: { x: 0.35, v: 0 }, wrL: { x: 0, v: 0 },
+  shR: { x: 0.32, v: 0 }, elR: { x: -0.35, v: 0 }, wrR: { x: 0, v: 0 }
 };
+
+// ---------- 手振り・驚き・喜び・お辞儀モーション制御 ----------
+const MOTION_DUR = { wave: 2.6, surprise: 1.65, cheer: 2.4, nod: 1.5 };
+let curMotion = null, motionTime = 0, motionDur = 0, motionExpr = null;
+
+function playMotion(id, fromExpr = false) {
+  if (!MOTION_DUR[id]) return;
+  // 同じモーションボタンを押したときは途中停止して待機に戻す（表情連動からの発火時は再トリガー）
+  if (!fromExpr && curMotion === id) {
+    stopMotion();
+    return;
+  }
+  curMotion = id;
+  motionTime = 0;
+  motionDur = MOTION_DUR[id];
+  // 驚きの手ぶり単体ボタンを押したときは表情も一時的に「驚き」にする。通常顔で手を振る・喜ぶときは自然な笑顔を添える
+  if (!fromExpr) {
+    if (id === 'surprise' && curExpr !== 4) {
+      motionExpr = 4;
+      applyExpr(4);
+    } else if ((id === 'wave' || id === 'cheer') && curExpr === 0 && autoExpr === null) {
+      motionExpr = 1;
+      applyExpr(1);
+    }
+  }
+  sendState();
+}
+
+function stopMotion() {
+  if (!curMotion) return;
+  curMotion = null;
+  if (motionExpr !== null) {
+    motionExpr = null;
+    applyExpr(autoExpr !== null ? autoExpr : curExpr);
+  }
+  sendState();
+}
 
 function stepSpring(s, targetVal, k, damp, dt) {
   s.v += ((targetVal - s.x) * k - s.v * damp) * dt;
@@ -337,29 +383,101 @@ function loop(now) {
   earTwitchL = Math.max(0, earTwitchL - dt * 5.5);
   earTwitchR = Math.max(0, earTwitchR - dt * 5.5);
 
-  const vt = VIEWS[viewMode], camK = Math.min(1, dt * 7);
-  view.cx += (vt.cx - view.cx) * camK; view.top += (vt.top - view.top) * camK; view.w += (vt.w - view.w) * camK;
+  const vt = VIEWS[viewMode] || VIEWS.full, camK = Math.min(1, dt * 7);
+  view.cx += (vt.cx - view.cx) * camK; view.top += (vt.top - view.top) * camK;
+  view.w += (vt.w - view.w) * camK; view.h += (vt.h - view.h) * camK;
 
   const dpr = devicePixelRatio || 1;
   const W = frame ? frame.vw * dpr : cv.width, H = frame ? frame.vh * dpr : cv.height;
   const OX = frame ? frame.ox * dpr : 0, OY = frame ? frame.oy * dpr : 0;
-  // 通常は幅に合わせる。横長の窓（ブラウザでの確認時など）では高さ側に合わせる
-  let s = Math.min(W / view.w, H / (view.w * 540 / 676));
-  // 全体表示は体の下端まで本体の高さに収める
-  if (viewMode === 'full') s = Math.min(s, H / 2540);
+  // Electron 実行時は main.js が VIEW_W=1752, VIEW_TOP=180 基準で窓枠を切り出す。単体ブラウザ確認時は画面内に収める
+  const s = frame ? (W / 1752) : Math.min(W / view.w, H / view.h);
+  const topOff = frame ? 180 : view.top;
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height);
-  g.setTransform(s, 0, 0, s, OX + W / 2 - view.cx * s, OY - view.top * s);
+  g.setTransform(s, 0, 0, s, OX + W / 2 - 876 * s, OY - topOff * s);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
 
+  // ---------- モーション（手振り・驚き・喜び・お辞儀）の目標値を計算 ----------
+  let wantRaiseL = 0, wantRaiseR = 0;
+  let tShL = 0, tElL = 0, tWrL = 0, tShR = 0, tElR = 0, tWrR = 0;
+  let actBodyX = 0, actHopY = 0, actBodyRot = 0, actHeadTilt = 0, actBowY = 0, actHeadBowY = 0;
+  let actTailRot = 0, actEarPerk = 0, actIdleArmL = 0, actIdleArmR = 0, actEyeClose = 0;
+
+  if (curMotion) {
+    motionTime += dt;
+    const wt = motionTime;
+    // 終了間際（残り0.22秒）は自然に腕を下ろし始める
+    const rem = motionDur - wt;
+    const active = rem > 0.18;
+    if (wt >= motionDur) {
+      stopMotion();
+    } else if (curMotion === 'wave') {
+      // 👋 片手を振って挨拶
+      wantRaiseR = active ? 1 : 0;
+      tShR = 0.10 + Math.sin(wt * 7.2) * 0.045;
+      tElR = -0.42 + Math.sin(wt * 7.2) * 0.14;
+      tWrR = -0.17 + Math.sin(wt * 7.2 - 0.55) * 0.34;
+      actIdleArmL = Math.sin(wt * 7.2) * 0.025;
+      actBodyX = Math.sin(wt * 3.6) * 13;
+      actBodyRot = Math.sin(wt * 3.6) * 0.016;
+      actHeadTilt = Math.sin(wt * 3.6 - 0.3) * 0.15;
+      actHopY = -Math.abs(Math.sin(wt * 3.6)) * 10;
+      actTailRot = Math.sin(wt * 8.6) * 0.13;
+    } else if (curMotion === 'surprise') {
+      // 😲 驚いた時の両手ぶり＋飛び跳ね
+      wantRaiseL = active ? 1 : 0;
+      wantRaiseR = active ? 1 : 0;
+      const shiv = Math.sin(wt * 46) * Math.exp(-wt * 4.2) * 0.055;
+      tShL = -0.18 + shiv; tElL = 0.80 - shiv * 0.8; tWrL = 0.21 + shiv * 1.4;
+      tShR =  0.18 - shiv; tElR = -0.80 + shiv * 0.8; tWrR = -0.21 - shiv * 1.4;
+      const jp = wt < 0.34 ? Math.sin((wt / 0.34) * Math.PI)
+        : (wt < 0.52 ? -0.18 * Math.sin(((wt - 0.34) / 0.18) * Math.PI) : 0);
+      actHopY = -66 * jp;
+      actEarPerk = 0.15 * Math.exp(-wt * 2.0);
+      actTailRot = -0.18 * Math.exp(-wt * 2.5) + shiv * 1.5;
+    } else if (curMotion === 'cheer') {
+      // 🙌 両手を振って喜ぶ
+      wantRaiseL = active ? 1 : 0;
+      wantRaiseR = active ? 1 : 0;
+      const pump = Math.sin(wt * 8.2);
+      tShL = 0.07 - pump * 0.065; tElL = 0.52 + pump * 0.11; tWrL = 0.11 + Math.sin(wt * 8.2 - 0.5) * 0.24;
+      tShR = -0.07 + pump * 0.065; tElR = -0.52 - pump * 0.11; tWrR = -0.11 - Math.sin(wt * 8.2 - 0.5) * 0.24;
+      actHopY = -Math.abs(Math.sin(wt * 4.1)) * 32;
+      actHeadTilt = Math.sin(wt * 4.1) * 0.17;
+      actTailRot = Math.sin(wt * 11.0) * 0.16;
+      actEarPerk = Math.sin(wt * 8.2) * 0.055;
+    } else if (curMotion === 'nod') {
+      // 🙇 お辞儀・うなずき
+      const bow = Math.pow(Math.sin(Math.min(1, wt / 1.45) * Math.PI), 1.35);
+      actIdleArmL = -bow * 0.05;
+      actIdleArmR = bow * 0.05;
+      actBowY = bow * 38;
+      actHeadBowY = bow * 30;
+      actEyeClose = bow > 0.45 ? Math.min(1, (bow - 0.45) * 2.2) : 0;
+      actTailRot = bow * 0.09;
+    }
+  }
+
+  const raiseK = curMotion === 'surprise' ? 230 : 145;
+  const raiseD = curMotion === 'surprise' ? 20 : 17;
+  const rL = Math.max(0, Math.min(1.06, stepSpring(phys.raiseL, wantRaiseL, raiseK, raiseD, dt)));
+  const rR = Math.max(0, Math.min(1.06, stepSpring(phys.raiseR, wantRaiseR, raiseK, raiseD, dt)));
+  const shL = stepSpring(phys.shL, wantRaiseL ? tShL : -0.32, 160, 18, dt);
+  const elL = stepSpring(phys.elL, wantRaiseL ? tElL : 0.35, 160, 18, dt);
+  const wrL = stepSpring(phys.wrL, wantRaiseL ? tWrL : 0, 180, 16, dt);
+  const shR = stepSpring(phys.shR, wantRaiseR ? tShR : 0.32, 160, 18, dt);
+  const elR = stepSpring(phys.elR, wantRaiseR ? tElR : -0.35, 160, 18, dt);
+  const wrR = stepSpring(phys.wrR, wantRaiseR ? tWrR : 0, 180, 16, dt);
+
   const breath = Math.sin(t * 1.75);
-  const bodyAngle = look.x * 0.012 + cur.headTilt * 0.018;
-  const bodyX = look.x * 5, bodyY = breath * 4.5;
+  const effTilt = cur.headTilt + actHeadTilt;
+  const bodyAngle = look.x * 0.011 + effTilt * 0.016 + actBodyRot;
+  const bodyX = look.x * 5 + actBodyX, bodyY = breath * 4.5 + actHopY;
 
   // 頭は首の付け根（あご下）を支点に、体に対して相対的に動く
-  // HEAD_LIFT：頭（顔・髪・耳）を少し持ち上げ、あごとマフラーの間に首が見えるようにする
   const HX = 876, HY = 1140, HEAD_LIFT = 10;
-  const relHeadAngle = look.x * 0.045 + cur.headTilt * 0.13;
-  const relHeadX = look.x * 8, relHeadY = look.y * 6;
+  const relHeadAngle = look.x * 0.045 + effTilt * 0.13;
+  const relHeadX = look.x * 8, relHeadY = look.y * 6 + actHeadBowY;
   const headAngleTotal = bodyAngle + relHeadAngle;
 
   const hairBSkew = stepSpring(phys.hairB, -headAngleTotal * 0.5 + Math.sin(t * 1.05 + 0.7) * 0.018, 28, 4.8, dt);
@@ -367,10 +485,31 @@ function loop(now) {
   const sideLRot = stepSpring(phys.sideL, -headAngleTotal * 0.35 + Math.sin(t * 1.2 + 0.4) * 0.02, 30, 5, dt);
   const sideRRot = stepSpring(phys.sideR, -headAngleTotal * 0.35 + Math.sin(t * 1.15 + 1.3) * 0.02, 30, 5, dt);
 
-  // 体座標系
+  // しっぽと待機腕の自然な揺れ（嬉しい表情ではしっぽが少し速く揺れる）
+  const happyTail = (cur.smileEye > 0.3 || cur.blush > 0.5) ? Math.sin(t * 5.2) * 0.065 : Math.sin(t * 1.45) * 0.042;
+  const tailRot = stepSpring(phys.tail, -bodyAngle * 1.4 + happyTail + actTailRot, 34, 5.5, dt);
+  const idleArmLRot = stepSpring(phys.idleL, -bodyAngle * 0.6 + Math.sin(t * 1.75 + 0.5) * 0.014 + actIdleArmL + rL * 0.42, 38, 6.5, dt);
+  const idleArmRRot = stepSpring(phys.idleR, -bodyAngle * 0.6 - Math.sin(t * 1.75 + 0.5) * 0.014 + actIdleArmR - rR * 0.42, 38, 6.5, dt);
+
+  // 全体座標系（足元〜腰を中心に呼吸・移動・ジャンプ）
   g.save();
-  g.translate(876, 2300); g.rotate(bodyAngle); g.scale(1 + breath * 0.002, 1 + breath * 0.0035);
-  g.translate(-876 + bodyX, -2300 + bodyY);
+  g.translate(876, 3600); g.rotate(bodyAngle * 0.45);
+  g.translate(-876 + bodyX, -3600 + bodyY);
+
+  // 0) 脚・ブーツ（ジャンプや左右揺れに合わせてわずかに膝・足首がしなる）
+  const kneeFlex = Math.max(0, -actHopY) * 0.0005;
+  if (P.legL && P.legR) {
+    // しっぽは脚のさらに奥で揺れる
+    if (P.tail) drawPivot(P.tail, P.tail.px, P.tail.py, tailRot, 0, 0, actBowY * 0.4);
+    drawPart(P.outfitBack); // コートの背面裏地＋青い内襟（首と脚の奥）
+    drawPivot(P.legL, P.legL.px, P.legL.py, -bodyAngle * 0.35 + kneeFlex, 0, 0, -actHopY * 0.12);
+    drawPivot(P.legR, P.legR.px, P.legR.py, -bodyAngle * 0.35 - kneeFlex, 0, 0, -actHopY * 0.12);
+  }
+
+  // 上半身＋スカート座標系（呼吸とお辞儀のしなり）
+  g.save();
+  g.translate(876, 2550); g.rotate(bodyAngle * 0.55); g.scale(1 + breath * 0.002, 1 + breath * 0.003 - actBowY * 0.0004);
+  g.translate(-876, -2550 + actBowY);
 
   // 1) 後ろ髪（頭に追従しつつ遅れて揺れる）
   g.save();
@@ -379,10 +518,43 @@ function loop(now) {
   drawPart(P.hairBack);
   g.restore();
 
-  // 2) 首・肩 → 服（マフラーの高い襟は頭の後ろ）
-  drawPart(P.outfitBack); // 青い内襟（首の奥）
+  // 2) 首・袖なし胴体＋スカート＋コート裾
+  if (!P.legL) drawPart(P.outfitBack);
   drawPart(P.neck);
-  drawPart(P.outfit);     // 白いマフラー・服（首の手前）
+  drawPart(P.outfit);
+
+  // 2.5) 腕の上腕レイヤー（肩フード＆マフラー outfitCap の下に肩関節を隠す）
+  if (P.armIdleL && rL < 0.65) {
+    g.save();
+    g.globalAlpha = Math.max(0, Math.min(1, (0.58 - rL) / 0.35));
+    drawPivot(P.armIdleL, P.armIdleL.px, P.armIdleL.py, idleArmLRot);
+    g.restore();
+  }
+  if (P.armIdleR && rR < 0.65) {
+    g.save();
+    g.globalAlpha = Math.max(0, Math.min(1, (0.58 - rR) / 0.35));
+    drawPivot(P.armIdleR, P.armIdleR.px, P.armIdleR.py, idleArmRRot);
+    g.restore();
+  }
+  if (P.armUpperL && rL > 0.22) {
+    const jL = P.armJointL;
+    g.save();
+    g.globalAlpha = Math.min(1, (rL - 0.22) / 0.28);
+    g.translate(jL.sx, jL.sy); g.rotate(shL); g.translate(-jL.sx, -jL.sy);
+    drawPart(P.armUpperL);
+    g.restore();
+  }
+  if (P.armUpperR && rR > 0.22) {
+    const jR = P.armJointR;
+    g.save();
+    g.globalAlpha = Math.min(1, (rR - 0.22) / 0.28);
+    g.translate(jR.sx, jR.sy); g.rotate(shR); g.translate(-jR.sx, -jR.sy);
+    drawPart(P.armUpperR);
+    g.restore();
+  }
+
+  // 肩フード＆マフラー上層（肩の回転支点を上から自然にカバー）
+  if (P.outfitCap) drawPart(P.outfitCap);
 
   // 3) 頭グループ
   g.save();
@@ -390,16 +562,17 @@ function loop(now) {
   drawPart(P.head);
 
   // 顔パーツは視線方向に少しずらして立体感を出す
-  g.save(); g.translate(look.x * 12, look.y * 8);
+  g.save(); g.translate(look.x * 12, look.y * 8 + actHeadBowY * 0.25);
   if (fxCur.blush > 0.02 || cur.blush > 0.02) {
     g.save(); g.globalAlpha = Math.max(fxCur.blush, cur.blush * 0.8);
     const b = P.fxBlush, sc = 0.92;
     g.translate(876, 1000); g.scale(sc, sc); g.drawImage(b.img, -b.w / 2, -b.h / 2); g.restore();
   }
   const ix = look.x * 13, iy = look.y * 8;
-  const archClosed = cur.mouthForm > 0.5;
-  drawEye(P.eyeL, cur.eyeL * blinkV, cur.smileEye, ix, iy, archClosed);
-  drawEye(P.eyeR, cur.eyeR * blinkV, cur.smileEye, ix, iy, archClosed);
+  const archClosed = cur.mouthForm > 0.5 || actEyeClose > 0.5;
+  const effBlink = blinkV * (1 - actEyeClose);
+  drawEye(P.eyeL, cur.eyeL * effBlink, cur.smileEye, ix, iy, archClosed);
+  drawEye(P.eyeR, cur.eyeR * effBlink, cur.smileEye, ix, iy, archClosed);
   drawBrow(P.browL, 1);
   drawBrow(P.browR, -1);
   drawMouth(dt);
@@ -407,12 +580,12 @@ function loop(now) {
   g.restore();
 
   // 前髪・横髪（それぞれ独立に揺れる）
-  drawPivot(P.sideL, 700, 430, sideLRot, 0, look.x * 6, look.y * 3);
-  drawPivot(P.sideR, 1060, 500, sideRRot, 0, look.x * 6, look.y * 3);
-  drawPivot(P.bangs, 876, 300, 0, bangsSkew, look.x * 7, look.y * 4);
+  drawPivot(P.sideL, 700, 430, sideLRot, 0, look.x * 6, look.y * 3 + actHeadBowY * 0.2);
+  drawPivot(P.sideR, 1060, 500, sideRRot, 0, look.x * 6, look.y * 3 + actHeadBowY * 0.2);
+  drawPivot(P.bangs, 876, 300, 0, bangsSkew, look.x * 7, look.y * 4 + actHeadBowY * 0.25);
 
   // けもみみ
-  const exprEar = -Math.max(0, -cur.browAng) * 0.08 + Math.max(0, cur.brow) * 0.04;
+  const exprEar = -Math.max(0, -cur.browAng) * 0.08 + Math.max(0, cur.brow) * 0.04 + actEarPerk;
   const swayEar = Math.sin(t * 1.5) * 0.015;
   drawPivot(P.earL, 640, 700, -exprEar - swayEar - Math.sin(earTwitchL * Math.PI) * 0.14, 0, -look.x * 4, -look.y * 3);
   drawPivot(P.earR, 1112, 700, exprEar + swayEar + Math.sin(earTwitchR * Math.PI) * 0.14, 0, -look.x * 4, -look.y * 3);
@@ -423,7 +596,28 @@ function loop(now) {
   drawFx('sparkle', 1190, 470, 0.5 + Math.sin(t * 4) * 0.04, { alpha: 0.75 + Math.sin(t * 5) * 0.25 });
   drawFx('hearts', 1200, 560 - ((t * 40) % 60), 0.5, { rot: Math.sin(t * 2) * 0.08 });
   g.restore(); // 頭グループ終了
-  g.restore(); // 体座標系終了
+
+  // 4) 曲げ腕の前腕＋手＋袖口前縁（ファーや胸元の手前に立体的に表示。肩→肘→手首の同じ変換行列で隙間ゼロ）
+  function drawForeArm(sideTag, rVal, shAngle, elAngle, wrAngle) {
+    if (rVal <= 0.22 || !P['armFore' + sideTag]) return;
+    const j = P['armJoint' + sideTag];
+    g.save();
+    g.globalAlpha = Math.min(1, (rVal - 0.22) / 0.28);
+    g.translate(j.sx, j.sy); g.rotate(shAngle); g.translate(-j.sx, -j.sy);
+    g.translate(j.ex, j.ey); g.rotate(elAngle); g.translate(-j.ex, -j.ey);
+    drawPart(P['armFore' + sideTag]);
+    g.save();
+    g.translate(j.wx, j.wy); g.rotate(wrAngle); g.translate(-j.wx, -j.wy);
+    drawPart(P['handOpen' + sideTag]);
+    g.restore();
+    drawPart(P['cuffLip' + sideTag]);
+    g.restore();
+  }
+  drawForeArm('L', rL, shL, elL, wrL);
+  drawForeArm('R', rR, shR, elR, wrR);
+
+  g.restore(); // 上半身座標系終了
+  g.restore(); // 全体座標系終了
 
   requestAnimationFrame(loop);
 }
@@ -437,7 +631,8 @@ function showToast(msg) {
   else console.log('[toast]', msg);
 }
 function sendState() {
-  if (api) api.send('avatar-state', { expr: curExpr, auto: autoExpr, mic: micOn, speaking, fx: showFx, view: viewMode, voiceExpr: voiceExprOn });
+  const effAuto = motionExpr !== null ? motionExpr : autoExpr;
+  if (api) api.send('avatar-state', { expr: curExpr, auto: effAuto, motion: curMotion, mic: micOn, speaking, fx: showFx, view: viewMode, voiceExpr: voiceExprOn });
 }
 
 function applyExpr(i) {
@@ -449,7 +644,10 @@ function applyExpr(i) {
 function setExpr(i) {
   curExpr = i;
   autoExpr = null;
+  motionExpr = null;
   applyExpr(i);
+  // 「驚き」表情を選んだときは、驚きの手ぶり＆飛び跳ねアニメーションも連動再生
+  if (i === 4) playMotion('surprise', true);
   sendState();
 }
 
@@ -468,7 +666,10 @@ function onVoiceEvent(ev) {
   if (ev === 'surprise' && autoExpr === VOICE_EXPR.laugh.idx && now < autoUntil) return;
   if (autoExpr !== a.idx) { autoExpr = a.idx; applyExpr(a.idx); sendState(); }
   autoUntil = Math.max(autoUntil, now + a.sec * 1000);
-  if (ev === 'surprise') autoUntil = now + a.sec * 1000;
+  if (ev === 'surprise') {
+    autoUntil = now + a.sec * 1000;
+    playMotion('surprise', true);
+  }
 }
 setInterval(() => {
   if (autoExpr !== null && performance.now() > autoUntil) { autoExpr = null; applyExpr(curExpr); sendState(); }
@@ -501,6 +702,10 @@ addEventListener('pointermove', e => {
 addEventListener('keydown', e => {
   const n = +e.key;
   if (n >= 1 && n <= EXPR.length) setExpr(n - 1);
+  else if (e.key === '9' || e.key === 'w' || e.key === 'W') playMotion('wave');
+  else if (e.key === '0' || e.key === 'c' || e.key === 'C') playMotion('cheer');
+  else if (e.key === 's' || e.key === 'S') playMotion('surprise');
+  else if (e.key === 'n' || e.key === 'N') playMotion('nod');
 });
 
 // ---------- マイク口パク：声だけに反応し、母音を推定して口の形を合わせる ----------
@@ -759,14 +964,28 @@ async function startMic() {
 function toggleMic() { if (micOn) stopMic(); else startMic(); }
 
 function toggleFx() { showFx = !showFx; showToast(showFx ? '演出 ON' : '演出 OFF'); sendState(); }
-function toggleView() { viewMode = viewMode === 'bust' ? 'full' : 'bust'; sendState(); }
+function toggleView() {
+  const order = ['full', 'lower', 'bust'];
+  viewMode = order[(order.indexOf(viewMode) + 1) % order.length];
+  if (api) api.send('set-view-preset', viewMode);
+  sendState();
+}
+
+const MOTION_NAMES = { wave: '手を振る', surprise: 'びっくり', cheer: 'やったー', nod: 'お辞儀' };
 
 // Electron メインプロセスからのイベント受信
 if (api) {
   api.onCursor(pos => { mouse.x = pos.x; mouse.y = pos.y; });
   api.onExpr(idx => { setExpr(idx); showToast(`表情: ${EXPR[idx].name}`); });
+  api.on('play-motion', id => {
+    playMotion(id);
+    if (curMotion) showToast(`モーション: ${MOTION_NAMES[id] || id}`);
+  });
   api.onToggleMic(() => toggleMic());
-  api.onResetView(() => { viewMode = 'bust'; sendState(); });
+  api.onResetView(() => { viewMode = 'full'; sendState(); });
+  api.on('view-preset-changed', preset => {
+    if (VIEWS[preset]) { viewMode = preset; sendState(); }
+  });
   api.onLockChanged(locked => {
     isLocked = locked;
     document.body.classList.toggle('locked', locked);
@@ -776,6 +995,7 @@ if (api) {
   api.on('hit-test', q => api.send('hit-result', { id: q.id, opaque: hitTestOpaque(q.x, q.y) }));
   api.on('hud-cmd', c => {
     if (c.type === 'expr') setExpr(+c.value);
+    else if (c.type === 'motion') playMotion(c.value);
     else if (c.type === 'mic') toggleMic();
     else if (c.type === 'fx') toggleFx();
     else if (c.type === 'view') toggleView();
@@ -783,10 +1003,11 @@ if (api) {
   });
 }
 
-// 動作確認用（通常は使わない）：?expr=3 などで初期表情、?view=full で全体表示
+// 動作確認用（通常は使わない）：?expr=3 で初期表情、?view=full|lower|bust で表示範囲、?motion=wave|surprise|cheer|nod でモーション確認
 const qp = new URLSearchParams(location.search);
 if (qp.has('expr')) setExpr(+qp.get('expr'));
-if (qp.get('view') === 'full') { viewMode = 'full'; Object.assign(view, VIEWS.full); }
+if (qp.has('view') && VIEWS[qp.get('view')]) { viewMode = qp.get('view'); Object.assign(view, VIEWS[viewMode]); }
+if (qp.has('motion')) playMotion(qp.get('motion'));
 
 resize();
 init();

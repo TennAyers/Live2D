@@ -21,8 +21,8 @@ let followBasis = 'primary';
 // 操作パネルの表示状態
 let avatarHover = false, hoverUntil = 0, toastUntil = 0;
 let lastAvatarState = null;
-const HUD_W = 400, HUD_H = 132;
-const PANEL_RATIO = 0.74; // 窓の幅に対する「胸のあたり」の高さ（パネル下端）
+const HUD_W = 412, HUD_H = 166;
+const PANEL_CHIN_RATIO = 0.58; // 窓の幅に対する「あご下」の位置（パネル上端が顔を隠さない基準）
 const dbg = (...a) => { if (process.env.OVERLAY_DEBUG) console.log(...a); };
 
 const CONFIG_PATH = () => path.join(app.getPath('userData'), 'overlay-config.json');
@@ -38,7 +38,7 @@ function loadConfig() {
 function saveConfig(patch) {
   try {
     const cur = loadConfig();
-    fs.writeFileSync(CONFIG_PATH(), JSON.stringify({ ...cur, ...patch, layout: 2 }, null, 2));
+    fs.writeFileSync(CONFIG_PATH(), JSON.stringify({ ...cur, ...patch, layout: 3 }, null, 2));
   } catch {
     // 保存失敗時は無視
   }
@@ -78,20 +78,61 @@ function setLockState(locked) {
 // 本体は画面の端からはみ出して置ける（上に寄せても、画面内に入っている体の部分は全部表示される）。
 // 「体の下まで表示」OFF のときは本体の高さをバストアップまでにする。
 let autoFit = true;
-// 窓の幅＝キャラ全体の横幅（左右の髪・袖まで見切れない）。overlay.html の VIEWS.bust（幅1752・上端200）と対応
-const VIEW_W = 1752, VIEW_TOP = 200;
-const CONTENT_BOTTOM = 2516;                           // 絵の下端（服レイヤーの下端）
+let viewPreset = 'full'; // 'full' = 全身（足元まで）, 'lower' = 下半身（膝付近まで）, 'bust' = バストアップ
+// 窓の幅＝キャラ全体の横幅（左右の髪・袖・手振りまで見切れない）。overlay.html のカメラ（幅1752・上端180）と対応
+const VIEW_W = 1752, VIEW_TOP = 180;
+const CONTENT_BOTTOM = 4810;                           // 絵の下端（ブーツの下端）
+const LOWER_BOTTOM = 3960;                             // 下半身モードの下端目安（スカート・しっぽ・膝下まで）
 const BUST_RATIO = 540 / 676;                          // 「体の下まで表示」OFF のときの縦横比
-const FULL_RATIO = (CONTENT_BOTTOM - VIEW_TOP) / VIEW_W; // 頭の上〜体の下端まで
-// 以前の版（カメラ幅1089）で保存された幅を、頭の大きさが変わらないよう換算する倍率
-const OLD_TO_NEW_W = VIEW_W / 1089;
-const MIN_W = 300, MAX_W = 1500;
+const LOWER_RATIO = (LOWER_BOTTOM - VIEW_TOP) / VIEW_W;
+const FULL_RATIO = (CONTENT_BOTTOM - VIEW_TOP) / VIEW_W; // 頭の上〜ブーツの下端まで
+const MIN_W = 200, MAX_W = 1500;
 const MIN_VISIBLE = 90; // 本体のうち、最低これだけは画面内に残す（見失わないように）
 
-let avatar = { x: 0, y: 0, w: 676 };
+let avatar = { x: 0, y: 0, w: 420 };
 let lastFrameKey = '';
 const avatarH = w => Math.round(w * (autoFit ? FULL_RATIO : BUST_RATIO));
 function avatarRect() { return { x: Math.round(avatar.x), y: Math.round(avatar.y), width: avatar.w, height: avatarH(avatar.w) }; }
+
+function computePresetPlacement(preset, keepCenterX) {
+  const disp = keepCenterX != null
+    ? screen.getDisplayMatching(avatarRect())
+    : screen.getPrimaryDisplay();
+  const wa = disp.workArea;
+  let w, y;
+  if (preset === 'bust') {
+    w = Math.max(MIN_W, Math.min(MAX_W, Math.round(wa.height * 0.62 / BUST_RATIO)));
+    y = wa.y + wa.height - Math.round(w * 0.96);
+  } else if (preset === 'lower') {
+    w = Math.max(MIN_W, Math.min(MAX_W, Math.round(wa.height * 0.90 / LOWER_RATIO)));
+    y = wa.y + wa.height - Math.round(w * LOWER_RATIO);
+  } else {
+    // 'full': 耳先〜ブーツ下端まで画面内にすっきり収める
+    w = Math.max(MIN_W, Math.min(MAX_W, Math.round((wa.height * 0.93) / FULL_RATIO)));
+    y = wa.y + wa.height - Math.round(w * FULL_RATIO) - 6;
+  }
+  const cx = keepCenterX != null ? keepCenterX : (wa.x + wa.width - w / 2 - 24);
+  const x = Math.round(Math.max(wa.x - w * 0.25, Math.min(wa.x + wa.width - w * 0.75, cx - w / 2)));
+  return { x, y: Math.round(y), w };
+}
+
+function applyViewPreset(preset, notify = true) {
+  viewPreset = ['full', 'lower', 'bust'].includes(preset) ? preset : 'full';
+  if (viewPreset !== 'bust' && !autoFit) {
+    autoFit = true;
+    saveConfig({ autoFit });
+  }
+  const cx = avatar.x + avatar.w / 2;
+  avatar = computePresetPlacement(viewPreset, cx);
+  layoutAvatar();
+  saveConfig({ x: Math.round(avatar.x), y: Math.round(avatar.y), width: avatar.w, viewPreset });
+  updateTrayMenu();
+  if (notify && win && !win.isDestroyed()) {
+    win.webContents.send('view-preset-changed', viewPreset);
+    const label = viewPreset === 'full' ? '全身（足元まで）' : (viewPreset === 'lower' ? '下半身（膝・スカートまで）' : 'バストアップ');
+    toast(`表示: ${label}`);
+  }
+}
 
 function layoutAvatar() {
   if (!win || win.isDestroyed()) return;
@@ -118,17 +159,25 @@ function saveAvatar() { saveConfig({ x: Math.round(avatar.x), y: Math.round(avat
 
 function resetPosition() {
   if (!win || win.isDestroyed()) return;
-  const { workArea } = screen.getPrimaryDisplay();
-  const w = 676;
-  avatar = { x: workArea.x + workArea.width - w - 20, y: workArea.y + workArea.height - 560, w };
+  viewPreset = 'full';
+  autoFit = true;
+  avatar = computePresetPlacement('full', null);
   layoutAvatar();
-  saveAvatar();
+  saveConfig({ x: Math.round(avatar.x), y: Math.round(avatar.y), width: avatar.w, viewPreset, autoFit });
+  updateTrayMenu();
   win.webContents.send('reset-view');
+  win.webContents.send('view-preset-changed', viewPreset);
 }
 
 function updateTrayMenu() {
   if (!tray) return;
   const exprNames = ['通常', '笑顔', '怒り', '悲しい', '驚き', 'ジト目', 'ウインク', '照れ'];
+  const motions = [
+    ['wave', '手を振る (Ctrl+Shift+9)'],
+    ['surprise', 'びっくり（驚きの手ぶり）'],
+    ['cheer', 'やったー（両手振り） (Ctrl+Shift+0)'],
+    ['nod', 'お辞儀・うなずき']
+  ];
   const menu = Menu.buildFromTemplate([
     { label: 'Live2D VTuber オーバーレイ', enabled: false },
     { type: 'separator' },
@@ -155,7 +204,15 @@ function updateTrayMenu() {
       ]
     },
     {
-      label: '体の下まで表示（OFF でバストアップまで）',
+      label: '表示サイズ切替',
+      submenu: [
+        { label: '全身（足元まで表示）', type: 'radio', checked: viewPreset === 'full', click: () => applyViewPreset('full') },
+        { label: '下半身（スカート・膝付近まで）', type: 'radio', checked: viewPreset === 'lower', click: () => applyViewPreset('lower') },
+        { label: 'バストアップ', type: 'radio', checked: viewPreset === 'bust', click: () => applyViewPreset('bust') }
+      ]
+    },
+    {
+      label: '下半身・足元まで描画（OFF で上半身のみ切り抜き）',
       type: 'checkbox',
       checked: autoFit,
       click: (item) => {
@@ -176,6 +233,13 @@ function updateTrayMenu() {
       click: () => { if (win && !win.isDestroyed()) win.webContents.send('toggle-mic'); }
     },
     {
+      label: 'モーション（手ぶり）',
+      submenu: motions.map(([id, label]) => ({
+        label,
+        click: () => { if (win && !win.isDestroyed()) win.webContents.send('play-motion', id); }
+      }))
+    },
+    {
       label: '表情を切り替え',
       submenu: exprNames.map((name, idx) => ({
         label: `${idx + 1}. ${name} (Ctrl+Shift+${idx + 1})`,
@@ -183,7 +247,7 @@ function updateTrayMenu() {
       }))
     },
     { type: 'separator' },
-    { label: '位置とサイズを右下に戻す', click: resetPosition },
+    { label: '位置とサイズを右下（全身）に戻す', click: resetPosition },
     { label: '終了', click: () => app.quit() }
   ]);
   tray.setContextMenu(menu);
@@ -191,20 +255,21 @@ function updateTrayMenu() {
 
 function createWindow() {
   const cfg = loadConfig();
-  const { workArea } = screen.getPrimaryDisplay();
-  // 過去のバージョンで肥大化したサイズが保存されていても範囲内に戻す
-  // 以前の版の保存幅は換算（キャラの頭の大きさを保ったまま、左右に広げる）
-  const savedW = cfg.width ? (cfg.layout === 2 ? cfg.width : cfg.width * OLD_TO_NEW_W) : 676;
-  const width = Math.max(MIN_W, Math.min(MAX_W, Math.round(savedW)));
-  const height = Math.round(width * BUST_RATIO);
-  // 中心位置を保ったまま広げる
-  const oldW = cfg.width || width;
-  const x = typeof cfg.x === 'number' ? Math.round(cfg.x + (cfg.layout === 2 ? 0 : (oldW - width) / 2)) : workArea.x + workArea.width - width - 20;
-  const y = typeof cfg.y === 'number' ? cfg.y : workArea.y + workArea.height - 560;
-  avatar = { x, y, w: width };
-
   if (cfg.followBasis === 'avatar') followBasis = 'avatar';
   if (cfg.autoFit === false) autoFit = false;
+  if (['full', 'lower', 'bust'].includes(cfg.viewPreset)) viewPreset = cfg.viewPreset;
+
+  // layout 3（全身・下半身対応）への初回移行時は足元まで画面内に見える初期配置にする
+  if (cfg.layout === 3 && typeof cfg.width === 'number' && typeof cfg.x === 'number' && typeof cfg.y === 'number') {
+    const width = Math.max(MIN_W, Math.min(MAX_W, Math.round(cfg.width)));
+    avatar = { x: Math.round(cfg.x), y: Math.round(cfg.y), w: width };
+  } else {
+    avatar = computePresetPlacement(viewPreset, null);
+    saveAvatar();
+  }
+  const x = Math.round(avatar.x), y = Math.round(avatar.y);
+  const width = avatar.w;
+  const height = avatarH(width);
   winSize = { width, height };
   win = new BrowserWindow({
     title: '',
@@ -232,7 +297,11 @@ function createWindow() {
   });
   win.removeMenu();
   layoutAvatar();
-  win.webContents.on('did-finish-load', () => { lastFrameKey = ''; layoutAvatar(); });
+  win.webContents.on('did-finish-load', () => {
+    lastFrameKey = '';
+    layoutAvatar();
+    win.webContents.send('view-preset-changed', viewPreset);
+  });
   // 解像度・モニター構成が変わったら合わせ直す
   const relayout = () => { lastFrameKey = ''; layoutAvatar(); };
   screen.on('display-metrics-changed', relayout);
@@ -359,11 +428,12 @@ function hudRect(b) {
   const w = Math.max(b.width, HUD_W);
   return { x: Math.round(b.x + b.width / 2 - w / 2), y: b.y, width: w, height: b.height };
 }
-// パネル（ボタン列）の下端：縦に長い窓でも胸のあたり
+// パネル（ボタン列）の下端：どの縮小率でもパネル上端があごより下（胸〜腰のあたり）に来て顔を隠さない位置
 function panelBottom(b) {
   const v = avatarRect();
-  const want = v.y - b.y + v.width * PANEL_RATIO - 6;
-  return Math.round(Math.max(Math.min(110, b.height), Math.min(b.height - 4, want)));
+  const chinY = v.y - b.y + v.width * PANEL_CHIN_RATIO;
+  const want = Math.max(v.y - b.y + v.width * 0.86, chinY + HUD_H - 8);
+  return Math.round(Math.max(Math.min(HUD_H, b.height), Math.min(b.height - 4, want)));
 }
 // トーストだけ出すときの小さな範囲（クリックの邪魔をしない）
 function toastRect(b) {
@@ -517,11 +587,18 @@ ipcMain.on('hit-result', (_e, r) => {
     missPending = true;
   }
 });
+ipcMain.on('set-view-preset', (_e, preset) => applyViewPreset(preset));
 ipcMain.on('hud-cmd', (_e, c) => {
   dbg('hud-cmd', c);
   if (!c || typeof c.type !== 'string') return;
   if (c.type === 'lock') { setLockState(true); return; }
   if (c.type === 'quit') { app.quit(); return; }
+  if (c.type === 'view') {
+    const order = ['full', 'lower', 'bust'];
+    const next = order[(order.indexOf(viewPreset) + 1) % order.length];
+    applyViewPreset(next);
+    return;
+  }
   if (win && !win.isDestroyed()) win.webContents.send('hud-cmd', c);
 });
 
@@ -543,6 +620,12 @@ app.whenReady().then(() => {
       if (win && !win.isDestroyed()) win.webContents.send('set-expr', i - 1);
     });
   }
+  globalShortcut.register('CommandOrControl+Shift+9', () => {
+    if (win && !win.isDestroyed()) win.webContents.send('play-motion', 'wave');
+  });
+  globalShortcut.register('CommandOrControl+Shift+0', () => {
+    if (win && !win.isDestroyed()) win.webContents.send('play-motion', 'cheer');
+  });
   globalShortcut.register('CommandOrControl+Shift+L', () => setLockState(!isLocked));
   globalShortcut.register('CommandOrControl+Shift+H', toggleVisible);
   globalShortcut.register('CommandOrControl+Shift+M', () => {
