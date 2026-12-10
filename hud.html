@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title> </title>
+<style>
+/* 操作パネル専用の窓。setContentProtection で OBS などの画面キャプチャには映らない */
+:root{
+  --ice:#5EC8F2; --ink:#151d2b; --patch:#F2622E;
+  font-family:"Yu Gothic UI","Meiryo",system-ui,sans-serif;
+}
+*{box-sizing:border-box;user-select:none}
+html,body{margin:0;width:100%;height:100%;background:transparent !important;overflow:hidden}
+body{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;padding:4px 4px 6px}
+
+.toast{
+  background:rgba(21,29,43,.9);color:#e8f1f8;border:1px solid rgba(94,200,242,.35);
+  border-radius:10px;padding:5px 12px;font-size:11px;font-weight:700;white-space:nowrap;
+  opacity:0;transform:translateY(4px);transition:opacity .18s,transform .18s;
+}
+.toast.show{opacity:1;transform:none}
+
+.panel{
+  display:flex;flex-direction:column;align-items:center;gap:6px;
+  opacity:0;transform:translateY(6px);transition:opacity .16s,transform .16s;pointer-events:none;
+}
+body.bar .panel{opacity:1;transform:none;pointer-events:auto}
+.bar{
+  display:flex;align-items:center;gap:4px;padding:5px 7px;
+  background:rgba(21,29,43,.9);
+  border:1px solid rgba(94,200,242,.28);border-radius:14px;
+}
+.btn{
+  border:none;background:rgba(255,255,255,.07);color:#e8f1f8;
+  border-radius:9px;padding:5px 8px;font:inherit;font-size:11px;font-weight:700;
+  cursor:pointer;display:flex;align-items:center;justify-content:center;
+  transition:background .12s,transform .1s,color .12s;white-space:nowrap;
+}
+.btn:hover{background:rgba(94,200,242,.25)}
+.btn:active{transform:scale(.94)}
+.btn.on{background:var(--ice);color:var(--ink)}
+.btn.warn{background:var(--patch);color:#fff}
+.btn.danger:hover{background:#e04848;color:#fff}
+.expr-btn{width:28px;height:28px;padding:0;font-size:12px}
+.btn.move{cursor:grab}
+.btn.move:active{cursor:grabbing;transform:none}
+.note{font-size:10px;color:#9fb3c6;background:rgba(21,29,43,.82);border-radius:6px;padding:1px 7px}
+</style>
+</head>
+<body>
+<div class="toast" id="toast"></div>
+<div class="panel">
+  <div class="bar" id="exprBar"></div>
+  <div class="bar">
+    <button class="btn" id="bMic" title="マイク口パク (Ctrl+Shift+M)">マイク</button>
+    <button class="btn on" id="bFx" title="涙・汗・ハートなどの演出 ON/OFF">演出</button>
+    <button class="btn" id="bView" title="アップ / 全体切替">全体</button>
+    <button class="btn move" id="bMove" title="ドラッグでアバターを移動（パネル上でホイールでも拡大縮小）">✥ 移動</button>
+    <button class="btn" id="bSmall" title="小さく">－</button>
+    <button class="btn" id="bBig" title="大きく">＋</button>
+    <button class="btn" id="bLock" title="クリック透過ロック (Ctrl+Shift+L)">ロック</button>
+    <button class="btn danger" id="bQuit" title="オーバーレイを終了">×</button>
+  </div>
+  <div class="note">この操作パネルは配信・録画には映りません</div>
+</div>
+<script>
+const api = window.overlayAPI;
+const EXPR = [['通', '通常'], ['笑', '笑顔'], ['怒', '怒り'], ['悲', '悲しい'], ['驚', '驚き'], ['ジ', 'ジト目'], ['ウ', 'ウインク'], ['照', '照れ']];
+const cmd = (type, value) => api && api.send('hud-cmd', { type, value });
+
+const exprBar = document.getElementById('exprBar');
+const exprBtns = EXPR.map(([label, name], i) => {
+  const b = document.createElement('button');
+  b.className = 'btn expr-btn';
+  b.textContent = label;
+  b.title = `${name} (Ctrl+Shift+${i + 1})`;
+  b.onclick = () => cmd('expr', i);
+  exprBar.appendChild(b);
+  return b;
+});
+const bMic = document.getElementById('bMic'), bFx = document.getElementById('bFx'), bView = document.getElementById('bView');
+bMic.onclick = () => cmd('mic');
+bFx.onclick = () => cmd('fx');
+bView.onclick = () => cmd('view');
+// 移動：ボタンを押したままドラッグ（実際の移動はメインプロセスがカーソル位置から行う）
+const bMove = document.getElementById('bMove');
+bMove.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || !api) return;
+  bMove.setPointerCapture(e.pointerId);
+  api.send('drag-start');
+});
+const endDrag = () => api && api.send('drag-end');
+addEventListener('pointerup', endDrag);
+addEventListener('pointercancel', endDrag);
+bMove.addEventListener('lostpointercapture', endDrag);
+addEventListener('blur', endDrag);
+document.getElementById('bSmall').onclick = () => api && api.send('resize-window', 0.9);
+document.getElementById('bBig').onclick = () => api && api.send('resize-window', 1.1);
+addEventListener('wheel', e => {
+  e.preventDefault();
+  if (api) api.send('resize-window', e.deltaY < 0 ? 1.07 : 0.93);
+}, { passive: false });
+document.getElementById('bLock').onclick = () => cmd('lock');
+document.getElementById('bQuit').onclick = () => cmd('quit');
+
+function applyState(s) {
+  if (!s) return;
+  exprBtns.forEach((b, j) => b.classList.toggle('on', j === s.expr));
+  bMic.classList.toggle('warn', !!s.mic);
+  bMic.textContent = s.mic ? (s.speaking ? '口パク中 ●' : '口パク中') : 'マイク';
+  bFx.classList.toggle('on', !!s.fx);
+  bView.textContent = s.view === 'bust' ? '全体' : 'アップ';
+  bView.classList.toggle('on', s.view === 'full');
+}
+
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1700);
+}
+
+if (api) {
+  api.on('avatar-state', applyState);
+  api.on('toast', showToast);
+  api.on('hud-mode', m => document.body.classList.toggle('bar', !!m.bar));
+}
+</script>
+</body>
+</html>
